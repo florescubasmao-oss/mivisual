@@ -411,7 +411,7 @@ function mostrarGestionActas(){
     }
     let subtitulo = "Registro y control documental de actas escaneadas.";
     if(u.perfil === "TECNICO") subtitulo = "Sube tus actas en PDF. Si son observadas, podrás reemplazar el archivo corregido.";
-    if(u.perfil === "ALMACEN") subtitulo = "Primera validación documental de actas de tu sede.";
+    if(u.perfil === "ALMACEN") subtitulo = "Carga de nuevas actas, corrección de PDF observados y primera validación documental de tu sede.";
     if(u.perfil === "SUPERVISOR") subtitulo = "Consulta de actas de tu sede: escaneo y entrega física. Solo lectura.";
     if(esJefaturaActas(u.perfil)) subtitulo = "Consulta general de actas: escaneo y entrega física. Solo lectura.";
     if(esPerfilConsultaActasPorSedes(u.perfil)) subtitulo = "Consulta general de actas agrupadas por sede. Solo lectura.";
@@ -425,7 +425,7 @@ function mostrarGestionActas(){
                 <p>${subtitulo}</p>
             </div>
             <div class="actas-actions">
-                ${u.perfil === "TECNICO" ? `<button class="actas-btn ok" onclick="mostrarFormularioActa()">+ Subir Acta PDF</button>` : ""}
+                ${(u.perfil === "TECNICO" || esAlmacenActas(u.perfil)) ? `<button class="actas-btn ok" onclick="mostrarFormularioActa()">+ Subir Acta PDF</button>` : ""}
                 ${u.perfil === "TECNICO" ? `<button class="actas-btn blue" type="button" onclick="window.mv613MostrarLoteActas()">📄 Subir hasta 5 PDF</button>` : ""}
                 ${(esAlmacenActas(u.perfil) || esJefaturaAlmacenActas(u.perfil)) ? `<button class="actas-btn orange" onclick="mostrarFormularioActaFaltante()">⚠ Registrar acta faltante</button>` : ""}
                 ${(esAlmacenActas(u.perfil) || esJefaturaAlmacenActas(u.perfil)) ? `<button class="actas-btn ok" onclick="mostrarRecepcionMasivaActas()">📦 Recibir varias actas</button>` : ""}
@@ -708,6 +708,9 @@ function botonesEscaneoActa(a){
     if(esAlmacenActas(u.perfil) && !estaFinalizadaActa(a)){
         html += ` <button class="actas-btn ok" onclick="validarActa('${id}','CORRECTO')">Correcto</button>`;
         html += ` <button class="actas-btn warn" onclick="validarActa('${id}','OBSERVADO')">Observado</button>`;
+        if(estaObservadaActa(a) && a.linkActa && normalizarActas(a.sede)===normalizarActas(u.sede)){
+            html += ` <button class="actas-btn danger" onclick="mostrarFormularioActa('${limpiarHtmlActas(a.codigoPedido||"")}')">Corregir PDF observado</button>`;
+        }
     }
     if(esJefaturaAlmacenActas(u.perfil) && !estaFinalizadaActa(a)){
         html += ` <button class="actas-btn ok" onclick="validarActa('${id}','CORRECTO')">Finalizar correcto</button>`;
@@ -833,6 +836,9 @@ function accionesEscaneoCompactas(a){
     if(esAlmacenActas(u.perfil) && !estaFinalizadaActa(a)){
         html += `<button class="actas-btn ok" onclick="validarActa('${id}','CORRECTO')">Correcto</button>`;
         html += `<button class="actas-btn warn" onclick="validarActa('${id}','OBSERVADO')">Observado</button>`;
+        if(estaObservadaActa(a) && a.linkActa && normalizarActas(a.sede)===normalizarActas(u.sede)){
+            html += ` <button class="actas-btn danger" onclick="mostrarFormularioActa('${limpiarHtmlActas(a.codigoPedido||"")}')">Corregir PDF observado</button>`;
+        }
     }
     if(esJefaturaAlmacenActas(u.perfil) && !estaFinalizadaActa(a)){
         html += `<button class="actas-btn ok" onclick="validarActa('${id}','CORRECTO')">Finalizar correcto</button>`;
@@ -1154,9 +1160,26 @@ async function mostrarFormularioActa(codigoPedidoPrefill){
         }catch(e){}
     }
     const esFaltante = !!(actaPrefill && esActaFaltantePendiente(actaPrefill));
-    if(u.perfil !== "TECNICO"){
-        mostrarPantalla(`${estiloActas()}<div class="actas-wrap"><div class="actas-msg err">Solo el técnico puede subir actas.</div></div>`);
+    // V651: Almacén carga nuevas actas y reemplaza únicamente sus actas observadas.
+    // Los técnicos conservan sus permisos originales y las actas aprobadas se protegen.
+    const puedeSubir = u.perfil === "TECNICO" || esAlmacenActas(u.perfil);
+    if(!puedeSubir){
+        alert("Tu perfil no tiene permiso para cargar actas PDF.");
         return;
+    }
+    if(codigoPedidoPrefill && !actaPrefill){
+        alert("No se encontró el acta para corregir. Actualiza Gestión de Actas.");
+        return;
+    }
+    if(esAlmacenActas(u.perfil) && actaPrefill){
+        if(normalizarActas(actaPrefill.sede) !== normalizarActas(u.sede)){
+            alert("Almacén solo puede corregir actas de su propia sede.");
+            return;
+        }
+        if(!estaObservadaActa(actaPrefill) || estaFinalizadaActa(actaPrefill) || !actaPrefill.linkActa){
+            alert("Solo se permite reemplazar PDF de actas observadas y no finalizadas.");
+            return;
+        }
     }
     // V561: en un acta nueva no se pinta cuadrilla/fecha desde localStorage.
     // Esos datos deben venir de la orden vigente en Mapa Operativo.
