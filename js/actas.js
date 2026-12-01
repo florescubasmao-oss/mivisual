@@ -709,7 +709,7 @@ function botonesEscaneoActa(a){
         html += ` <button class="actas-btn ok" onclick="validarActa('${id}','CORRECTO')">Correcto</button>`;
         html += ` <button class="actas-btn warn" onclick="validarActa('${id}','OBSERVADO')">Observado</button>`;
         if(estaObservadaActa(a) && a.linkActa && normalizarActas(a.sede)===normalizarActas(u.sede)){
-            html += ` <button class="actas-btn danger" onclick="mostrarFormularioActa('${limpiarHtmlActas(a.codigoPedido||"")}')">Corregir PDF observado</button>`;
+            html += ` <button class="actas-btn danger" onclick="mv387AbrirCorreccionActa('${limpiarHtmlActas(a.id||"")}','OBSERVADA')">Corregir PDF observado</button>`;
         }
     }
     if(esJefaturaAlmacenActas(u.perfil) && !estaFinalizadaActa(a)){
@@ -837,7 +837,7 @@ function accionesEscaneoCompactas(a){
         html += `<button class="actas-btn ok" onclick="validarActa('${id}','CORRECTO')">Correcto</button>`;
         html += `<button class="actas-btn warn" onclick="validarActa('${id}','OBSERVADO')">Observado</button>`;
         if(estaObservadaActa(a) && a.linkActa && normalizarActas(a.sede)===normalizarActas(u.sede)){
-            html += ` <button class="actas-btn danger" onclick="mostrarFormularioActa('${limpiarHtmlActas(a.codigoPedido||"")}')">Corregir PDF observado</button>`;
+            html += ` <button class="actas-btn danger" onclick="mv387AbrirCorreccionActa('${limpiarHtmlActas(a.id||"")}','OBSERVADA')">Corregir PDF observado</button>`;
         }
     }
     if(esJefaturaAlmacenActas(u.perfil) && !estaFinalizadaActa(a)){
@@ -1150,13 +1150,13 @@ async function consultarDatosAutomaticosFormularioActa(){
     }
 }
 
-async function mostrarFormularioActa(codigoPedidoPrefill){
+async function mostrarFormularioActa(codigoPedidoPrefill, idActaPrefill){
     const u = usuarioActualActas();
     let actaPrefill = null;
     if(codigoPedidoPrefill){
         try{
             const data = await apiActas({accion:"listarActasEscaneadas", usuario:u.usuario});
-            actaPrefill = (data.actas || []).find(a => (a.codigoPedido || "").toString() === codigoPedidoPrefill.toString()) || null;
+            actaPrefill = (data.actas || []).find(a => idActaPrefill ? String(a.id||"")===String(idActaPrefill) : (a.codigoPedido || "").toString() === codigoPedidoPrefill.toString()) || null;
         }catch(e){}
     }
     const esFaltante = !!(actaPrefill && esActaFaltantePendiente(actaPrefill));
