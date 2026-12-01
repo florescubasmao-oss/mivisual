@@ -124,8 +124,15 @@
       const acta=exactaPorId(data.actas||[],id);
       if(!acta) throw new Error("No se encontró el acta seleccionada. Actualice la vista.");
 
-      // Se usa el formulario existente para no duplicar diseño ni lógica.
-      await abrirBase(acta.codigoPedido||"");
+      // V651: Almacén solo corrige PDF observado de su sede; nunca aprobado.
+      if(u.perfil==="ALMACEN"){
+        if(norm(acta.sede)!==norm(u.sede)) throw new Error("El acta no pertenece a su sede.");
+        if(modo!=="OBSERVADA" || !estaObservadaActa(acta) || estaFinalizadaActa(acta) || !acta.linkActa)
+          throw new Error("Almacén solo puede corregir PDFs observados y no finalizados.");
+      }
+
+      // El ID interno evita modificar otra acta con el mismo código de pedido.
+      await abrirBase(acta.codigoPedido||"",acta.id);
       prepararFormularioExacto(acta,modo);
 
     }catch(error){
