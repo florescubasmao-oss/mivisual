@@ -258,7 +258,7 @@
 
           <div style="flex:1;min-width:0;">
             <div style="font-size:16px;font-weight:900;line-height:1.25;overflow-wrap:anywhere;">
-              ${esc(r.cuadrilla)}
+              ${esc(mv655NombreVisible(r.cuadrilla, r.actualizacion || MV276_RANKING_PERIODO, r.sede))}
             </div>
             <div style="font-size:12px;opacity:.78;margin-top:4px;">
               ${esc(r.sede || "-")} · ${esc(r.plataforma || "-")}
@@ -737,7 +737,7 @@
       r.puestoSede || "",
       r.puestoPlataforma || "",
       norm(r.sede),
-      r.cuadrilla || "",
+      mv655NombreVisible(r.cuadrilla || "", r.actualizacion || MV276_RANKING_PERIODO, r.sede),
       norm(r.plataforma),
       red(r.puntaje,1),
       red(r.produccion,1),
@@ -813,7 +813,7 @@
       [],
       ["TOP 3 ZONA NORTE","CUADRILLA","SEDE","PLATAFORMA","PUNTAJE","PRODUCCIÓN","EFECTIVIDAD"],
       ...top.map((r,i)=>[
-        i+1,r.cuadrilla,r.sede,r.plataforma,
+        i+1,mv655NombreVisible(r.cuadrilla, r.actualizacion || MV276_RANKING_PERIODO, r.sede),r.sede,r.plataforma,
         red(r.puntaje,1),red(r.produccion,1),red(pctNumero(r.efectividad),2)
       ])
     ];
@@ -919,7 +919,7 @@
           if(num(g?.cantidad)>0 && !grupo) grupo = nombre;
         }
         tiposRows.push([
-          norm(r.sede),r.cuadrilla,norm(r.plataforma),grupo,tipo,
+          norm(r.sede),mv655NombreVisible(r.cuadrilla, r.actualizacion || MV276_RANKING_PERIODO, r.sede),norm(r.plataforma),grupo,tipo,
           red(d?.cantidad,0),red(d?.puntaje,1),red(d?.puntos,1)
         ]);
       });
