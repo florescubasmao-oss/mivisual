@@ -5,8 +5,17 @@
 function esPiloto(u){return u.perfil==='ALMACEN'&&String(u.usuario||'').trim().toUpperCase()==='ALMACHICLAYO';}
 function mount(){
  const list=document.getElementById('actasLista'),bar=list?.closest('.actas-wrap')?.querySelector('.actas-actions');
- if(!bar||bar.querySelector('[data-delegada]')||typeof usuarioActualActas!=='function')return;
+ if(!bar||typeof usuarioActualActas!=='function')return;
  const u=usuarioActualActas();if(!['ALMACEN','SUPERVISOR'].includes(u.perfil))return;
+ // V654.2: el boton PDF de Almacen piloto usa el registrador delegado.
+ if(esPiloto(u)){
+  const pdf=bar.querySelector('button[onclick="mostrarFormularioActa()"]');
+  if(pdf&&pdf.dataset.mv654Ruta!=='1'){
+   pdf.dataset.mv654Ruta='1';
+   pdf.onclick=()=>openForm(u);
+  }
+ }
+ if(bar.querySelector('[data-delegada]'))return;
  const b=document.createElement('button');b.className='actas-btn blue';b.dataset.delegada='1';b.textContent=esPiloto(u)?'Subir / subsanar actas':'Subir acta por cuadrilla';b.onclick=()=>openForm(u);bar.prepend(b);
 }
 new MutationObserver(mount).observe(document.body,{subtree:true,childList:true});mount();
