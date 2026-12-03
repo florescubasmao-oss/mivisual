@@ -561,7 +561,7 @@ function mv353DetalleLista(lista){
 
         return `<div style="display:grid;grid-template-columns:minmax(150px,1fr) auto;gap:10px;align-items:center;padding:10px;border-bottom:1px solid rgba(255,255,255,.08);">
             <div>
-                <b>${mv353Esc(item.cuadrilla)}</b>
+                <b>${mv353Esc(mv655NombreVisible(item.cuadrilla, item.actualizacion || MV276_DASH_PERIODO, item.sede))}</b>
                 <small style="display:block;color:#9fb7d8;margin-top:3px;">
                     ${Number(dato.diasCampo||0)} días en campo × ${Number(dato.metaDiaria||5)} pts
                 </small>
@@ -2266,7 +2266,7 @@ function mv58CabeceraCuadrilla(x, tipo, puesto){
         <div style="display:flex;gap:10px;align-items:flex-start;justify-content:space-between;">
             <div style="min-width:0;">
                 <div style="font-size:12px;color:#facc15;font-weight:900;">${puesto}°</div>
-                <div style="font-size:14px;font-weight:900;line-height:1.25;">${x.cuadrilla}</div>
+                <div style="font-size:14px;font-weight:900;line-height:1.25;">${mv655NombreVisible(x.cuadrilla, x.actualizacion || MV276_DASH_PERIODO, x.sede)}</div>
                 <div style="font-size:18px;font-weight:900;margin-top:6px;">${valor}</div>
             </div>
             <div style="white-space:nowrap;color:${estado.color};font-weight:900;font-size:12px;">${estado.txt}</div>
@@ -2584,7 +2584,7 @@ function mv198OpcionesCuadrilla(lista, seleccionada){
     const ordenada = (lista || []).slice().sort((a,b)=>(a.cuadrilla||"").localeCompare(b.cuadrilla||"", undefined, {numeric:true}));
     return `<option value="TODAS">TODAS LAS CUADRILLAS</option>` + ordenada.map(x => {
         const valor = mv198Escapar(x.cuadrilla || "");
-        return `<option value="${valor}" ${x.cuadrilla===seleccionada?'selected':''}>${valor}</option>`;
+        return `<option value="${valor}" ${x.cuadrilla===seleccionada?'selected':''}>${mv198Escapar(mv655NombreVisible(x.cuadrilla || "", x.actualizacion || MV276_DASH_PERIODO, x.sede))}</option>`;
     }).join("");
 }
 
@@ -2614,7 +2614,7 @@ function mv198ResumenCuadrilla(x){
     return `<div class="mv198-cuadrilla-seleccionada">
         <div class="mv4-top-card mv198-top-cuadrilla">
             <div class="mv4-top-role">📌 CUADRILLA SELECCIONADA</div>
-            <div class="mv4-top-sede">${mv198Escapar(x.cuadrilla)}</div>
+            <div class="mv4-top-sede">${mv198Escapar(mv655NombreVisible(x.cuadrilla, x.actualizacion || MV276_DASH_PERIODO, x.sede))}</div>
             <div class="mv4-top-sub">${mv198Escapar(x.sede)} · ${mv198Escapar(x.plataforma)} · Actualizado: ${mv198Escapar(x.actualizacion || '-')}</div>
         </div>
         <div class="mv4-general-card">
@@ -3010,7 +3010,7 @@ function mv282RenderResultado(data){
             color:#fff;
         ">
             <div style="font-size:16px;font-weight:900;line-height:1.3;overflow-wrap:anywhere;">
-                ${mv198Escapar(data.cuadrilla || "")}
+                ${mv198Escapar(mv655NombreVisible(data.cuadrilla || "", data.fecha, data.sede))}
             </div>
             <div style="font-size:11px;color:#a9c6e6;margin-top:5px;">
                 ${mv198Escapar(data.sede || "")} · ${mv198Escapar(data.fecha || "")}
@@ -3224,7 +3224,7 @@ function mv282RenderTrabajosDiarios(lista, filtros, origen){
                 font-weight:900;
                 max-width:100%;
                 overflow-wrap:anywhere;
-            ">🔎 ${mv198Escapar(cuadrilla)}</div>` : ""}
+            ">🔎 ${mv198Escapar(mv655NombreVisible(cuadrilla, MV276_DASH_PERIODO))}</div>` : ""}
         </div>
 
         <div style="
@@ -3523,7 +3523,7 @@ function mv199ListadoIndicador(lista, indicador, sede, funcionAbrir){
             <thead><tr><th>#</th><th>Cuadrilla</th><th>Sede</th><th>${config.titulo}</th><th>Referencia</th></tr></thead>
             <tbody>${ordenada.map((x,i)=>`<tr onclick="${abrirCuadrilla}('${mv198Escapar(x.cuadrilla)}')" title="Ver resumen completo de la cuadrilla">
                 <td><b>${i+1}</b></td>
-                <td><b>${mv198Escapar(x.cuadrilla)}</b><small>${mv198Escapar(x.plataforma||"")}</small></td>
+                <td><b>${mv198Escapar(mv655NombreVisible(x.cuadrilla, x.actualizacion || MV276_DASH_PERIODO, x.sede))}</b><small>${mv198Escapar(x.plataforma||"")}</small></td>
                 <td>${mv198Escapar(x.sede||"")}</td>
                 <td class="mv199-valor-indicador">${config.valor(x)}</td>
                 <td>${config.detalle(x)}</td>
