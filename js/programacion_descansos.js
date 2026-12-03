@@ -476,10 +476,10 @@ function pdRenderCalendario(){
     const integrantes=Array.isArray(c.tecnicos)?c.tecnicos.filter(Boolean):[];
     const techId='pdTech_'+String(c.cuadrilla||'').replace(/[^a-zA-Z0-9]/g,'_');
     const integrantesHtml=tipo==='CUADRILLA'&&integrantes.length?`<button type="button" class="pd-tech-toggle" onclick="pdToggleTecnicos('${techId}',this)">▶ Técnicos (${integrantes.length})</button><div id="${techId}" class="pd-integrantes">${integrantes.map(n=>`<span>👤 ${pdEsc(n)}</span>`).join('')}</div>`:'';
-    const nombre=pd655EtiquetaRango(c.nombrePersonal||c.cuadrilla,fechas,c.sede);
+    const infoNombre=pd655InfoFila(c.nombrePersonal||c.cuadrilla,fechas,c.sede),nombre=infoNombre.nombre;
     const badge=tipo!=='CUADRILLA'?`<span class="pd-personal-badge">${pdEsc(tipo==='ALMACEN'?'RESPONSABLE DE ALMACÉN':tipo)}</span>`:'';
-    html+=`<tr class="${claseFila}"><td class="pd-sticky"><div class="pd-cuadrilla-nombre">${pdEsc(nombre)}</div>${badge}${integrantesHtml}</td>`;
-    fechas.forEach(fecha=>{const key=c.cuadrilla+'|'+fecha,item=pdBuscar(c.cuadrilla,fecha),pend=pdEsPendiente(item),estado=PD_CAMBIOS[key]||(pend?pdEstadoPropuesto(item):pdEstadoVisible(item)),cl=pdClaseDia(estado),domingo=pdDiaCorto(fecha)==='D',hoy=fecha===pdHoy(),detalle=pend?`${item.estadoProgramacion} · ${item.motivoSolicitud||'Sin comentario'} · ${item.solicitadoPor||''}`:(item?.estadoProgramacion||'APROBADO'),editable=!pdSoloLectura()&&(tipo==='CUADRILLA'||u.perfil!=='SUPERVISOR'),click=pend?`pdMostrarDetallePendiente('${pdEsc(item.id)}')`:(editable?`pdToggleDia('${pdEsc(c.cuadrilla)}','${fecha}',this)`:'');html+=`<td class="${domingo?'pd-sunday ':''}${hoy?'pd-current-day':''}"><button class="pd-day ${cl} ${pend?'pd-pendiente':''} ${hoy?'pd-hoy':''} ${editable?'':'pd-disabled'}" ${click?`onclick="${click}"`:'disabled'} title="${pdEsc(detalle)}">${pdEtiquetaEstado(estado)}</button></td>`;});
+    html+=`<tr class="${claseFila}"><td class="pd-sticky"><div class="pd-cuadrilla-nombre">${pdEsc(nombre)}</div>${pd655DetalleFila(infoNombre)}${badge}${integrantesHtml}</td>`;
+    fechas.forEach(fecha=>{const key=c.cuadrilla+'|'+fecha,item=pdBuscar(c.cuadrilla,fecha),pend=pdEsPendiente(item),estado=PD_CAMBIOS[key]||(pend?pdEstadoPropuesto(item):pdEstadoVisible(item)),cl=pdClaseDia(estado),domingo=pdDiaCorto(fecha)==='D',hoy=fecha===pdHoy(),detalle=pend?`${item.estadoProgramacion} · ${item.motivoSolicitud||'Sin comentario'} · ${item.solicitadoPor||''}`:(item?.estadoProgramacion||'APROBADO'),editable=!pdSoloLectura()&&(tipo==='CUADRILLA'||u.perfil!=='SUPERVISOR'),click=pend?`pdMostrarDetallePendiente('${pdEsc(item.id)}')`:(editable?`pdToggleDia('${pdEsc(c.cuadrilla)}','${fecha}',this)`:'');html+=`<td class="${domingo?'pd-sunday ':''}${hoy?'pd-current-day':''}"><button class="pd-day ${cl} ${pend?'pd-pendiente':''} ${hoy?'pd-hoy':''} ${editable?'':'pd-disabled'}" ${click?`onclick="${click}"`:'disabled'} title="${pdEsc(infoNombre.aplica?pd655Nombre(infoNombre.anterior,fecha,c.sede)+' · '+detalle:detalle)}">${pdEtiquetaEstado(estado)}</button></td>`;});
     html+='</tr>';
   });
   html+='</tbody></table></div>';document.getElementById('pdCalendario').innerHTML=html;
@@ -499,7 +499,7 @@ function pdRenderConsultaOperativa(){
     cont.innerHTML=`<b>Consulta operativa del ${pdEsc(fecha)}</b><div class="pd-summary" style="margin-top:8px">${kpis}</div><div class="pd-query-list" style="margin-top:8px">${detalle||'<div class="pd-note">Sin registros.</div>'}</div>`;
   }else if(f.cuadrilla!=='TODAS'){
     const descansos=fechas.filter(fecha=>pdNormalizarEstado(PD_CAMBIOS[f.cuadrilla+'|'+fecha]||pdEstadoVisible(pdBuscar(f.cuadrilla,fecha)))==='DESCANSO');
-    cont.innerHTML=`<b>Descansos de ${pdEsc(pd655EtiquetaRango(f.cuadrilla,fechas,cuadrillas.find(c=>c.cuadrilla===f.cuadrilla)?.sede))}</b><div class="pd-query-box" style="margin-top:8px">${descansos.length?descansos.map(x=>`<span class="pd-status descanso" style="display:inline-block;margin:3px">${pdEsc(x)}</span>`).join(''):'<span class="pd-note">No registra descansos en el periodo consultado.</span>'}</div>`;
+    cont.innerHTML=`<b>Descansos de ${pdEsc(pd655InfoFila(f.cuadrilla,fechas,cuadrillas.find(c=>c.cuadrilla===f.cuadrilla)?.sede).nombre)}</b><div class="pd-query-box" style="margin-top:8px">${descansos.length?descansos.map(x=>`<span class="pd-status descanso" style="display:inline-block;margin:3px">${pdEsc(x)}</span>`).join(''):'<span class="pd-note">No registra descansos en el periodo consultado.</span>'}</div>`;
   }else cont.innerHTML='<b>Consulta rápida</b><div class="pd-note" style="margin-top:5px">Seleccione <b>Un día</b> para ver el estado de las cuadrillas, o seleccione una <b>cuadrilla</b> para ver sus fechas de descanso.</div>';
 }
 
@@ -762,6 +762,23 @@ function pd655EtiquetaRango(nombre,fechas,sede){
   const nov=fechas.some(f=>pd655Nombre(nombre,f,sede)!==nombre);
   const otro=fechas.some(f=>pd655Nombre(nombre,f,sede)===nombre);
   return nov?(otro?nombre+' (otros días) / '+nueva+' (noviembre 2026)':nueva):nombre;
+}
+
+/* V655.2: una sola etiqueta visible y detalle del cambio, sin modificar
+   los nombres internos ni la programación de las fechas fuera de noviembre. */
+function pd655InfoFila(nombre,fechas,sede){
+  const nueva=pd655Nombre(nombre,'2026-11',sede);
+  const aplica=nueva!==nombre&&Array.isArray(fechas)&&fechas.some(fecha=>pd655Nombre(nombre,fecha,sede)!==nombre);
+  return {nombre:aplica?nueva:nombre,anterior:nombre,aplica};
+}
+function pd655DetalleFila(info){
+  if(!info.aplica)return '';
+  return '<details style="display:block;margin:2px 0 0;text-align:left;white-space:normal;">'+
+    '<summary title="Ver detalle del cambio de cuadrilla" aria-label="Ver detalle del cambio de cuadrilla" style="display:inline-flex;align-items:center;gap:4px;list-style:none;cursor:pointer;font-size:10px;font-weight:700;color:#991b1b;">'+
+    '<span aria-hidden="true" style="display:inline-block;width:8px;height:8px;flex:0 0 8px;border-radius:50%;background:#dc2626;"></span>Cambio de cuadrilla</summary>'+
+    '<div style="margin:4px 0;padding:6px;border:1px solid #fecaca;background:#fff7f7;color:#334155;border-radius:6px;font-size:10px;line-height:1.4;">'+
+    '<b>Anterior:</b> '+pdEsc(info.anterior)+'<br><b>Actual en noviembre:</b> '+pdEsc(info.nombre)+
+    '<br><b>Vigencia del cambio:</b> 01/11/2026 al 30/11/2026.<br>Los demás meses conservan su nombre original.</div></details>';
 }
 function pdEtiquetaEntidadReporte(c,fecha){
   return pdTipoEntidadReporte(c)==='CUADRILLA'?pd655Nombre(c.cuadrilla||'',fecha,c.sede):(c.nombrePersonal||c.cuadrilla||'');
