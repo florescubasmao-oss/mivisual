@@ -258,7 +258,7 @@ function tarjetaCuadrillaRanking(r, tipoPuesto){
 
                 <div style="flex:1;">
                     <div style="font-size:15px;font-weight:800;line-height:1.25;">
-                        ${r.cuadrilla}
+                        ${mv655NombreVisible(r.cuadrilla, r.actualizacion, r.sede)}
                     </div>
                     <div style="font-size:12px;opacity:.78;margin-top:4px;">
                         ${r.sede || "-"} · ${r.plataforma || "-"}
@@ -409,7 +409,7 @@ function vistaTecnicoRanking(item){
             ">
                 <div style="font-size:13px;opacity:.80;">CUADRILLA</div>
                 <div style="font-size:18px;font-weight:800;margin-top:5px;line-height:1.25;">
-                    ${item.cuadrilla}
+                    ${mv655NombreVisible(item.cuadrilla, item.actualizacion, item.sede)}
                 </div>
             </div>
 
