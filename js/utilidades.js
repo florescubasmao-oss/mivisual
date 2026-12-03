@@ -377,3 +377,20 @@ function mvHomologarCuadrillaOctubre(nombre, periodo) {
   };
   return equivalencias[clave] || original;
 }
+
+/* V655: nombre VISIBLE de P15 SGI Chiclayo exclusivamente en noviembre 2026.
+   No altera usuarios, IDs, continuidad V496, órdenes, cálculos ni filtros internos.
+   Sin periodo explícito válido no se aplica. */
+function mv655NombreVisible(nombre, periodo, sede) {
+  const original = nombre;
+  const p = String(periodo == null ? "" : periodo).trim().toUpperCase();
+  const esNoviembre = p === "2026-11" || p === "NOVIEMBRE 2026" ||
+    /^(?:0?[1-9]|[12][0-9]|30)\/11\/2026$/.test(p) ||
+    /^2026-11-(?:0[1-9]|[12][0-9]|30)(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})?)?$/.test(p);
+  if (!esNoviembre) return original;
+  const s = String(sede == null ? "" : sede).trim().toUpperCase();
+  if (s && s !== "CHICLAYO") return original;
+  const clave = String(nombre == null ? "" : nombre).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase().trim().replace(/^P\s+(\d+)/, "P$1").replace(/\s+/g, " ");
+  return clave === "P15 VISUAL SGI JEFFERSON VELASQUEZ CHAVEZ"
+    ? "P15 VISUAL SGI ALEX FERNÁNDEZ CHANTA" : original;
+}
