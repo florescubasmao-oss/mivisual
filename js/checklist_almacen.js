@@ -183,7 +183,68 @@ function ckActualizarConteoEquipo(key){
   const rows=[...document.querySelectorAll(`#ckEquipos_${key} .ck-equipo-row`)].filter(ckFilaEquipoTieneDato);
   const el=document.getElementById('ckCount_'+key);if(el)el.textContent=rows.length+'/'+CK_EQUIPOS[key].max;
 }
-async function ckFileData(file){if(!file)return null;const img=await createImageBitmap(file);const max=1280,scale=Math.min(1,max/Math.max(img.width,img.height));const c=document.createElement('canvas');c.width=Math.round(img.width*scale);c.height=Math.round(img.height*scale);c.getContext('2d').drawImage(img,0,0,c.width,c.height);const blob=await new Promise(r=>c.toBlob(r,'image/jpeg',.72));const data=await new Promise((res,rej)=>{const fr=new FileReader();fr.onload=()=>res(fr.result);fr.onerror=rej;fr.readAsDataURL(blob)});return {nombre:(file.name||'foto').replace(/\.[^.]+$/,'.jpg'),mime:'image/jpeg',base64:data.split(',')[1]};}
+// V656. Conservar el formato de las evidencias y liberar los recursos de cada foto.
+function ckLeerDataUrl(archivo){
+  return new Promise((resolve,reject)=>{
+    const lector=new FileReader();
+    lector.onload=()=>resolve(lector.result);
+    lector.onerror=lector.onabort=()=>reject(new Error('No se pudo leer el archivo.'));
+    lector.readAsDataURL(archivo);
+  });
+}
+
+function ckAbrirImagen(src){
+  return new Promise((resolve,reject)=>{
+    const img=new Image();
+    img.onload=()=>resolve(img);
+    img.onerror=()=>reject(new Error('No se pudo abrir la foto.'));
+    img.src=src;
+  });
+}
+
+async function ckDecodificarFoto(file){
+  if(typeof createImageBitmap==='function'){
+    try{return await createImageBitmap(file);}catch(_){/* Probar con el lector de imágenes del navegador. */}
+  }
+  let url;
+  try{
+    url=URL.createObjectURL(file);
+    return await ckAbrirImagen(url);
+  }catch(_){
+    return await ckAbrirImagen(await ckLeerDataUrl(file));
+  }finally{
+    if(url)URL.revokeObjectURL(url);
+  }
+}
+
+async function ckFileData(file){
+  if(!file)return null;
+  let img,canvas;
+  try{
+    if(!file.size)throw new Error('Archivo vacío');
+    img=await ckDecodificarFoto(file);
+    const w=img.naturalWidth||img.width,h=img.naturalHeight||img.height;
+    if(!w||!h)throw new Error('Dimensiones inválidas');
+    const escala=Math.min(1,1280/Math.max(w,h));
+    canvas=document.createElement('canvas');
+    canvas.width=Math.max(1,Math.round(w*escala));
+    canvas.height=Math.max(1,Math.round(h*escala));
+    const ctx=canvas.getContext('2d');
+    ctx.fillStyle='#fff';
+    ctx.fillRect(0,0,canvas.width,canvas.height);
+    ctx.drawImage(img,0,0,canvas.width,canvas.height);
+    const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',.72));
+    if(!blob?.size)throw new Error('No se pudo convertir la foto');
+    const base64=(await ckLeerDataUrl(blob)).split(',')[1];
+    if(!base64)throw new Error('Foto vacía');
+    return {nombre:((file.name||'foto').replace(/\.[^.]+$/,'')||'foto')+'.jpg',mime:'image/jpeg',base64};
+  }catch(_){
+    throw new Error('No se pudo leer la foto «'+(file.name||'sin nombre')+'». Vuelve a seleccionarla o toma otra foto en JPG.');
+  }finally{
+    img?.close?.();
+    if(canvas)canvas.width=canvas.height=0;
+  }
+}
 async function ckCollectEquipos(key){
   const rows=[...document.querySelectorAll(`#ckEquipos_${key} .ck-equipo-row`)];const equipos=[];
   for(const row of rows){
@@ -485,11 +546,12 @@ const CK_TIPOS_V140=["MATERIALES","HERRAMIENTAS","UNIDAD VEHICULAR","DOCUMENTACI
 const CK_HERRAMIENTAS_FALLBACK_V143=["FUSIONADORA","POWER METER","VFL","CLEAVER / CORTADORA","PELADORA DE FIBRA","TALADRO","ESCALERA","ALICATE","DESTORNILLADORES","WINCHA"];
 let CK_HERRAMIENTAS_V140=CK_HERRAMIENTAS_FALLBACK_V143.map(h=>({herramienta:h,categoria:"",requiereSerie:"NO"}));
 let CK_CATALOGO_HERRAMIENTAS_CARGADO_V143=false;
-async function ckCargarCatalogoHerramientasV143(forzar=false){
+async function ckCargarCatalogoHerramientasV143(forzar=false,vigente=()=>true){
   if(CK_CATALOGO_HERRAMIENTAS_CARGADO_V143&&!forzar)return CK_HERRAMIENTAS_V140;
   try{
     const u=ckUser();
     const d=await ckApi({accion:'obtenerCatalogoHerramientasChecklist',usuario:u.usuario});
+    if(!vigente())return CK_HERRAMIENTAS_V140;
     const lista=Array.isArray(d.herramientas)?d.herramientas:[];
     if(lista.length)CK_HERRAMIENTAS_V140=lista.map(x=>({herramienta:(x.herramienta||'').toString().trim(),categoria:(x.categoria||'').toString().trim(),requiereSerie:ckNorm(x.requiereSerie||'NO')})).filter(x=>x.herramienta);
     CK_CATALOGO_HERRAMIENTAS_CARGADO_V143=true;
@@ -498,13 +560,62 @@ async function ckCargarCatalogoHerramientasV143(forzar=false){
   }
   return CK_HERRAMIENTAS_V140;
 }
-function ckArchivoGeneral(file){
-  if(!file)return Promise.resolve(null);
-  if((file.type||'').startsWith('image/'))return ckFileData(file);
-  return new Promise((res,rej)=>{const fr=new FileReader();fr.onload=()=>res({nombre:file.name||'archivo',mime:file.type||'application/octet-stream',base64:(fr.result||'').toString().split(',')[1]||''});fr.onerror=rej;fr.readAsDataURL(file)});
+async function ckArchivoGeneral(file){
+  if(!file)return null;
+  if(file.type!=='application/pdf'&&!/\.pdf$/i.test(file.name||''))return ckFileData(file);
+  const base64=(await ckLeerDataUrl(file)).split(',')[1];
+  if(!base64)throw new Error('El PDF está vacío.');
+  return {nombre:file.name||'archivo.pdf',mime:'application/pdf',base64};
 }
-function ckInputArchivo(id,label,accept='image/*',multiple=false){return `<div class="ck-field"><label>${label}</label><input id="${id}" type="file" accept="${accept}" ${multiple?'multiple':''}></div>`;}
-async function ckCambioTipoChecklist(){const t=document.getElementById('ckTipoChecklist')?.value||'MATERIALES';const c=document.getElementById('ckFormularioTipo');if(t==='HERRAMIENTAS'){if(c)c.innerHTML='<div class="ck-card">Cargando catálogo de herramientas...</div>';await ckCargarCatalogoHerramientasV143(true);}if(c)c.innerHTML=ckFormularioPorTipo(t);if(t==='MATERIALES')Object.keys(CK_EQUIPOS).forEach(ckAddEquipo);}
+
+// Los móviles pueden perder acceso a la foto original al abrir de nuevo la cámara.
+// Leerla al elegirla y reutilizar solo el resultado de esa selección en memoria.
+const CK_ADJUNTOS=new WeakMap();
+function ckPrepararAdjunto(input){
+  const file=input.files?.[0];
+  const aviso=input.parentElement.querySelector('[role="status"]');
+  const previo=CK_ADJUNTOS.get(input);
+  if(file&&previo?.file===file)return previo.lectura;
+  CK_ADJUNTOS.delete(input);
+  input.removeAttribute('aria-invalid');
+  aviso.textContent='';
+  if(!file)return;
+  const permitePdf=input.accept.includes('application/pdf');
+  const lectura=permitePdf?ckArchivoGeneral(file):ckFileData(file);
+  CK_ADJUNTOS.set(input,{file,lectura});
+  lectura.catch(()=>{
+    if(CK_ADJUNTOS.get(input)?.lectura!==lectura)return;
+    CK_ADJUNTOS.delete(input);
+    input.setAttribute('aria-invalid','true');
+    aviso.textContent=permitePdf?'Vuelve a elegir una foto o un PDF legible.':'Vuelve a elegir la foto o toma otra en JPG.';
+  });
+  return lectura;
+}
+
+function ckInputArchivo(id,label,accept='image/*',multiple=false){
+  return `<div class="ck-field"><label for="${id}">${label}</label><input id="${id}" type="file" accept="${accept}" ${multiple?'multiple':''} onchange="ckPrepararAdjunto(this)" aria-describedby="${id}Aviso"><small id="${id}Aviso" role="status" style="color:#b91c1c"></small></div>`;
+}
+
+let CK_CAMBIO_TIPO=0;
+async function ckCambioTipoChecklist(){
+  const selector=document.getElementById('ckTipoChecklist');
+  const c=document.getElementById('ckFormularioTipo');
+  if(!selector||!c)return;
+  const tipo=selector.value;
+  const cambio=++CK_CAMBIO_TIPO;
+  // También distingue Herramientas → Documentación → Herramientas y reaperturas.
+  const vigente=()=>cambio===CK_CAMBIO_TIPO&&selector.value===tipo&&
+    document.getElementById('ckFormularioTipo')===c;
+  if(tipo==='HERRAMIENTAS'){
+    c.dataset.tipoChecklist='CARGANDO';
+    c.innerHTML='<div class="ck-card">Cargando catálogo de herramientas...</div>';
+    await ckCargarCatalogoHerramientasV143(true,vigente);
+    if(!vigente())return;
+  }
+  c.innerHTML=ckFormularioPorTipo(tipo);
+  c.dataset.tipoChecklist=tipo;
+  if(tipo==='MATERIALES')Object.keys(CK_EQUIPOS).forEach(ckAddEquipo);
+}
 function ckHerramientasHtml(){return `<div class="ck-card"><h3 class="ck-sec">🧰 Herramientas</h3><div class="act-note">Bueno: cantidad obligatoria, sin motivo ni foto. Regular: cantidad y motivo obligatorios. Malo: cantidad, motivo y foto obligatorios.</div><div id="ckHerramientasLista">${CK_HERRAMIENTAS_V140.map((item,i)=>{const h=typeof item==='string'?item:item.herramienta;const categoria=typeof item==='string'?'':(item.categoria||'');const requiereSerie=typeof item==='string'?'NO':ckNorm(item.requiereSerie||'NO');return `<div class="ck-herramienta-box" data-h-nombre="${ckEsc(h)}"><div class="ck-herramienta-titulo">${ckEsc(h)}</div>${categoria?`<div class="ck-herramienta-categoria">${ckEsc(categoria)}</div>`:''}<div class="ck-grid"><div class="ck-field"><label>Cantidad *</label><input data-h-cantidad type="number" min="1" step="1" value="" placeholder="Ingrese cantidad" oninput="ckActualizarTarjetaHerramienta(this)"></div>${requiereSerie==='SI'?`<div class="ck-field"><label>Código / Serie *</label><input data-h-serie data-requiere-serie="SI" placeholder="Obligatorio" oninput="ckActualizarTarjetaHerramienta(this)"></div>`:''}<div class="ck-field"><label>Estado</label><select data-h-estado onchange="ckEstadoHerramienta(this)"><option value="BUENO">BUENO</option><option value="REGULAR">REGULAR</option><option value="MALO">MALO</option></select></div><div class="ck-field" data-h-motivo-wrap style="display:none"><label>Motivo *</label><textarea data-h-motivo rows="2" oninput="ckActualizarTarjetaHerramienta(this)"></textarea></div><div class="ck-field" data-h-foto-wrap style="display:none"><label>Foto obligatoria por estado Malo *</label><input data-h-foto type="file" accept="image/*" capture="environment" onchange="ckActualizarTarjetaHerramienta(this)"></div></div></div>`;}).join('')}</div></div>`;}
 
 function ckActualizarTarjetaHerramienta(origen){
@@ -546,16 +657,72 @@ function ckFormularioPorTipo(t){
   if(tipo==='DOCUMENTACION')return `<h3 class="ck-sec">📄 Documentación</h3><h4>Licencia de conducir</h4><div class="ck-grid"><div class="ck-field"><label>Fecha de vencimiento</label><input id="ckLicVence" type="date"></div>${ckInputArchivo('ckLicFrente','Licencia - frente')}${ckInputArchivo('ckLicReverso','Licencia - reverso')}</div><h4>SOAT</h4><div class="ck-grid"><div class="ck-field"><label>Fecha de vencimiento</label><input id="ckSoatVence" type="date"></div>${ckInputArchivo('ckSoatArchivo','SOAT - PDF o foto','image/*,application/pdf')}</div><h4>Revisión técnica</h4><div class="ck-grid"><div class="ck-field"><label>Fecha de vencimiento</label><input id="ckRevVence" type="date"></div>${ckInputArchivo('ckRevArchivo','Revisión técnica - foto o PDF','image/*,application/pdf')}<div class="ck-field"><label>Observación</label><textarea id="ckObsDoc"></textarea></div></div>`;
   return `<h3 class="ck-sec">🦺 EPP</h3><div class="ck-grid">${ckInputArchivo('ckPersonalCompleto','Foto completa del personal')}${ckInputArchivo('ckBotas','Foto de botas')}${ckInputArchivo('ckFotocheck','Foto de fotocheck')}<div class="ck-field"><label>Observación</label><textarea id="ckObsEpp"></textarea></div></div>`;
 }
-function ckRenderForm(){const u=ckUser(),c=document.getElementById('ckFormPanel');if(!c)return;c.innerHTML=`<div class="ck-card"><h3 style="margin-top:0">Nuevo checklist</h3><div class="ck-grid"><div class="ck-field"><label>Tipo de checklist</label><select id="ckTipoChecklist" onchange="ckCambioTipoChecklist()">${ckTiposPermitidosPerfilV141(u.perfil).map(t=>`<option>${t}</option>`).join('')}</select></div><div class="ck-field"><label>Nombres y apellidos</label><input id="ckNombres" value="${ckEsc(u.nombres)}"></div><div class="ck-field"><label>Fecha de gestión</label><input id="ckFecha" type="date" value="${new Date().toISOString().slice(0,10)}"></div><div class="ck-field"><label>Sede / Cuadrilla</label><input value="${ckEsc(u.sede)} - ${ckEsc(u.cuadrilla)}" disabled></div></div><div id="ckFormularioTipo">${ckFormularioPorTipo(u.perfil==='TECNICO'?'HERRAMIENTAS':'MATERIALES')}</div><div class="ck-field" style="margin-top:10px"><label>Comentario final</label><textarea id="ckComentarioFinal" rows="3"></textarea></div><div class="ck-actions" style="margin-top:12px"><button class="ck-btn blue" onclick="ckGuardar(event)">Guardar checklist</button><button type="button" class="ck-btn gray" onclick="ckToggleNuevoChecklist(false)">Cancelar</button></div></div>`;if(u.perfil!=='TECNICO')Object.keys(CK_EQUIPOS).forEach(ckAddEquipo);if(u.perfil==='TECNICO')ckCambioTipoChecklist();}
+function ckRenderForm(){const u=ckUser(),c=document.getElementById('ckFormPanel');if(!c)return;c.innerHTML=`<div class="ck-card"><h3 style="margin-top:0">Nuevo checklist</h3><div class="ck-grid"><div class="ck-field"><label>Tipo de checklist</label><select id="ckTipoChecklist" onchange="ckCambioTipoChecklist()">${ckTiposPermitidosPerfilV141(u.perfil).map(t=>`<option>${t}</option>`).join('')}</select></div><div class="ck-field"><label>Nombres y apellidos</label><input id="ckNombres" value="${ckEsc(u.nombres)}"></div><div class="ck-field"><label>Fecha de gestión</label><input id="ckFecha" type="date" value="${new Date().toISOString().slice(0,10)}"></div><div class="ck-field"><label>Sede / Cuadrilla</label><input value="${ckEsc(u.sede)} - ${ckEsc(u.cuadrilla)}" disabled></div></div><div id="ckFormularioTipo"></div><div class="ck-field" style="margin-top:10px"><label>Comentario final</label><textarea id="ckComentarioFinal" rows="3"></textarea></div><div class="ck-actions" style="margin-top:12px"><button class="ck-btn blue" onclick="ckGuardar(event)">Guardar checklist</button><button type="button" class="ck-btn gray" onclick="ckToggleNuevoChecklist(false)">Cancelar</button></div></div>`;ckCambioTipoChecklist();}
 async function ckRecolectarHerramientas(){const out=[];for(const box of document.querySelectorAll('#ckHerramientasLista .ck-herramienta-box')){const nombre=(box.dataset.hNombre||'').trim(),cantidad=Number(box.querySelector('[data-h-cantidad]')?.value||0),serieInput=box.querySelector('[data-h-serie]'),serie=serieInput?.value.trim()||'',estado=box.querySelector('[data-h-estado]')?.value||'BUENO',motivo=box.querySelector('[data-h-motivo]')?.value.trim(),file=box.querySelector('[data-h-foto]')?.files?.[0];if(!nombre)continue;if(!Number.isFinite(cantidad)||cantidad<=0)throw new Error('Debe ingresar una cantidad mayor a cero para '+nombre);const requiereSerie=serieInput?ckNorm(serieInput.dataset?.requiereSerie||'NO'):'NO';if(requiereSerie==='SI'&&!serie)throw new Error('Debe ingresar el código o serie de '+nombre);if((estado==='REGULAR'||estado==='MALO')&&!motivo)throw new Error('Debe ingresar el motivo de '+nombre);if(estado==='MALO'&&!file)throw new Error('Debe subir la foto de '+nombre+' porque está en estado MALO');out.push({herramienta:nombre,cantidad,codigoSerie:serie,estado,motivo,foto:file?await ckFileData(file):null});}return out;}
-async function ckArchivoObligatorio(id,label,acceptPdf=false){const f=document.getElementById(id)?.files?.[0];if(!f)throw new Error('Debe adjuntar '+label);return acceptPdf?await ckArchivoGeneral(f):await ckFileData(f);}
-async function ckConstruirPayloadTipo(tipo){const p={tipoChecklist:tipo,comentarioFinal:(document.getElementById('ckComentarioFinal')?.value||'').trim()};
+async function ckArchivoObligatorio(id,label,acceptPdf=false){
+  const input=document.getElementById(id);
+  const file=input?.files?.[0];
+  if(!file)throw new Error('Debe adjuntar '+label);
+  let adjunto;
+  try{
+    adjunto=await ckPrepararAdjunto(input);
+  }catch(_){
+    input.scrollIntoView({block:'center'});
+    const ayuda=acceptPdf?'Elige otra foto o un PDF legible.':'Vuelve a seleccionarla o toma otra foto en JPG.';
+    throw new Error('No se pudo leer '+label+' («'+file.name+'»). '+ayuda);
+  }
+  if(input.files[0]!==file||document.getElementById(id)!==input){
+    throw new Error('El adjunto cambió durante la lectura. Revisa los datos y vuelve a guardar.');
+  }
+  return adjunto;
+}
+async function ckConstruirPayloadTipo(tipo){
+ const panel=document.getElementById('ckFormularioTipo');
+ const cambio=CK_CAMBIO_TIPO;
+ const visible=panel?.dataset.tipoChecklist;
+ if(visible==='CARGANDO')throw new Error('Espera a que termine de cargar la lista de herramientas.');
+ if(visible&&visible!==tipo)throw new Error('Vuelve a elegir el tipo de checklist antes de guardar.');
+ const p={tipoChecklist:tipo,comentarioFinal:(document.getElementById('ckComentarioFinal')?.value||'').trim()};
  if(tipo==='MATERIALES'){Object.assign(p,{cableDrop:ckNum('ckCableDrop'),pre50:ckNum('ckPre50'),pre100:ckNum('ckPre100'),pre150:ckNum('ckPre150'),pre200:ckNum('ckPre200'),anclajeP:ckNum('ckAnclaje'),cintaBandIt:ckNum('ckBand'),hebilla:ckNum('ckHebilla'),acoplador:ckNum('ckAcoplador'),roseta:ckNum('ckRoseta'),conectoresOpticos:ckNum('ckConectores'),templadores:ckNum('ckTempladores'),splitter:ckNum('ckSplitter'),clevis:ckNum('ckClevis'),utpCat5:ckNum('ckCat5'),utpCat6:ckNum('ckCat6'),patchApcApc:ckNum('ckApc'),patchUpcApc:ckNum('ckUpc'),rj45:ckNum('ckRj45')});for(const k of Object.keys(CK_EQUIPOS))p[k+'Equipos']=await ckCollectEquipos(k);p.equipos={ontZte:p.ontZteEquipos,ontHuawei:p.ontHuaweiEquipos,meshZte:p.meshZteEquipos,meshHuawei:p.meshHuaweiEquipos,winbox:p.winboxEquipos,fonowin:p.fonowinEquipos};}
  else if(tipo==='HERRAMIENTAS')p.herramientas=await ckRecolectarHerramientas();
  else if(tipo==='UNIDAD VEHICULAR'){p.fotoUnidadFrente=await ckArchivoObligatorio('ckUnidadFrente','la foto frontal');p.fotoUnidadPosterior=await ckArchivoObligatorio('ckUnidadPosterior','la foto posterior');p.fotoUnidadLadoIzquierdo=await ckArchivoObligatorio('ckUnidadIzq','la foto del lado izquierdo');p.fotoUnidadLadoDerecho=await ckArchivoObligatorio('ckUnidadDer','la foto del lado derecho');p.fotoExtintor=await ckArchivoObligatorio('ckExtintor','la foto del extintor');p.fotoBotiquin=await ckArchivoObligatorio('ckBotiquin','la foto del botiquín');p.fotoRejaSeparadora=await ckArchivoObligatorio('ckReja','la foto de la reja separadora');p.fotoParrilla1=await ckArchivoObligatorio('ckParrilla1','la primera foto de la parrilla');p.fotoParrilla2=await ckArchivoObligatorio('ckParrilla2','la segunda foto de la parrilla');p.observacionUnidad=document.getElementById('ckObsUnidad')?.value||'';}
  else if(tipo==='DOCUMENTACION'){p.licenciaFechaVencimiento=document.getElementById('ckLicVence')?.value||'';p.soatFechaVencimiento=document.getElementById('ckSoatVence')?.value||'';p.revisionTecnicaFechaVencimiento=document.getElementById('ckRevVence')?.value||'';if(!p.licenciaFechaVencimiento||!p.soatFechaVencimiento||!p.revisionTecnicaFechaVencimiento)throw new Error('Debe completar todas las fechas de vencimiento');p.licenciaFotoFrente=await ckArchivoObligatorio('ckLicFrente','la licencia por delante');p.licenciaFotoReverso=await ckArchivoObligatorio('ckLicReverso','la licencia por detrás');p.soatArchivo=await ckArchivoObligatorio('ckSoatArchivo','el SOAT',true);p.revisionTecnicaArchivo=await ckArchivoObligatorio('ckRevArchivo','la revisión técnica',true);p.observacionDocumentacion=document.getElementById('ckObsDoc')?.value||'';}
- else {p.fotoPersonalCompleto=await ckArchivoObligatorio('ckPersonalCompleto','la foto completa del personal');p.fotoBotas=await ckArchivoObligatorio('ckBotas','la foto de botas');p.fotoFotocheck=await ckArchivoObligatorio('ckFotocheck','la foto del fotocheck');p.observacionEpp=document.getElementById('ckObsEpp')?.value||'';}return p;}
-async function ckGuardar(ev){const u=ckUser(),btn=ev?.currentTarget||ev?.target;if(CK_GUARDANDO_CHECKLIST)return;CK_GUARDANDO_CHECKLIST=true;if(btn){btn.disabled=true;btn.textContent='Guardando, espere...'}try{const tipo=document.getElementById('ckTipoChecklist')?.value||'MATERIALES';const payload={accion:'registrarChecklistAlmacen',usuario:u.usuario,nombresApellidos:document.getElementById('ckNombres')?.value||'',fechaGestion:document.getElementById('ckFecha')?.value||''};Object.assign(payload,await ckConstruirPayloadTipo(tipo));await ckApi(payload);alert('Checklist de '+tipo+' registrado correctamente');ckToggleNuevoChecklist(false);await ckCargarHistorialTecnico();}catch(e){alert(e.message)}finally{CK_GUARDANDO_CHECKLIST=false;if(btn&&document.body.contains(btn)){btn.disabled=false;btn.textContent='Guardar checklist'}}}
+ else {p.fotoPersonalCompleto=await ckArchivoObligatorio('ckPersonalCompleto','la foto completa del personal');p.fotoBotas=await ckArchivoObligatorio('ckBotas','la foto de botas');p.fotoFotocheck=await ckArchivoObligatorio('ckFotocheck','la foto del fotocheck');p.observacionEpp=document.getElementById('ckObsEpp')?.value||'';}
+ if(cambio!==CK_CAMBIO_TIPO||document.getElementById('ckFormularioTipo')!==panel){
+   throw new Error('El formulario cambió durante la lectura. Revisa los datos y vuelve a guardar.');
+ }
+ return p;
+}
+async function ckGuardar(ev){
+  if(CK_GUARDANDO_CHECKLIST)return;
+  const u=ckUser(),btn=ev?.currentTarget||ev?.target;
+  const selector=document.getElementById('ckTipoChecklist');
+  const tipo=selector?.value||'MATERIALES';
+  const cambio=CK_CAMBIO_TIPO;
+  CK_GUARDANDO_CHECKLIST=true;
+  if(btn){btn.disabled=true;btn.textContent='Guardando, espere...';}
+  try{
+    const payload={
+      accion:'registrarChecklistAlmacen',
+      usuario:u.usuario,
+      nombresApellidos:document.getElementById('ckNombres')?.value||'',
+      fechaGestion:document.getElementById('ckFecha')?.value||''
+    };
+    Object.assign(payload,await ckConstruirPayloadTipo(tipo));
+    await ckApi(payload);
+    alert('Checklist de '+tipo+' registrado correctamente');
+    // Una confirmación lenta no debe cerrar un formulario abierto después del envío.
+    if(cambio===CK_CAMBIO_TIPO&&document.getElementById('ckTipoChecklist')===selector){
+      ckToggleNuevoChecklist(false);
+    }
+    await ckCargarHistorialTecnico();
+  }catch(e){
+    alert(e.message);
+  }finally{
+    CK_GUARDANDO_CHECKLIST=false;
+    if(btn&&document.body.contains(btn)){btn.disabled=false;btn.textContent='Guardar checklist';}
+  }
+}
 
 /* =========================
    VISUALIZACIÓN CHECKLIST V141
