@@ -365,6 +365,7 @@ function estiloActas(){
         .actas-auto-status{margin-top:8px;font-size:11px;font-weight:800;color:#dbeafe;}
         .actas-auto-status.ok{color:#bbf7d0;}
         .actas-auto-status.warn{color:#fde68a;}
+        .actas-auto-status .actas-btn{display:block;margin-top:8px;min-height:44px;}
         .actas-filters{background:#ffffff;border:1px solid #cbd5e1;border-radius:16px;padding:12px;margin:0 0 12px;box-shadow:0 6px 16px rgba(15,23,42,.07);color:#111827;}
         .actas-filters-title{font-size:13px;font-weight:900;color:#0f172a;margin:0 0 9px;display:flex;align-items:center;gap:6px;}
         .actas-filters-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;align-items:end;}
@@ -1000,10 +1001,18 @@ function pintarDatosAutomaticosActa(datos, estadoTexto, clase){
 
 let temporizadorDatosAutomaticosActa = null;
 let secuenciaDatosAutomaticosActa = 0;
+let consultaActaEnCurso = null;
+const consultasCompletasActa = new WeakMap();
 
 function programarConsultaDatosAutomaticosActa(){
     clearTimeout(temporizadorDatosAutomaticosActa);
-    temporizadorDatosAutomaticosActa = setTimeout(consultarDatosAutomaticosFormularioActa, 450);
+    const form = document.getElementById("formActa");
+    ++secuenciaDatosAutomaticosActa;
+    window._actaAutomaticosActuales = {};
+    pintarDatosAutomaticosActa({}, "Verificando los códigos…", "");
+    temporizadorDatosAutomaticosActa = setTimeout(() => {
+        if(form && document.getElementById("formActa") === form) consultarDatosAutomaticosFormularioActa();
+    }, 450);
 }
 
 function claveCodigoActaV561_(valor){
@@ -1034,17 +1043,12 @@ async function consultarFuenteVivaActaV561_(codigoOrden,codigoPedido){
 
     const ordenClave = claveCodigoActaV561_(codigoOrden);
     const pedidoClave = claveCodigoActaV561_(codigoPedido);
-    let candidatos = ordenes.filter(x =>
+    const candidatos = ordenes.filter(x =>
         (!ordenClave || claveCodigoActaV561_(x.codigoOrden) === ordenClave) &&
         (!pedidoClave || claveCodigoActaV561_(x.codigoPedido) === pedidoClave)
     );
 
-    if(!candidatos.length && ordenClave){
-        candidatos = ordenes.filter(x => claveCodigoActaV561_(x.codigoOrden) === ordenClave);
-    }
-    if(!candidatos.length && pedidoClave){
-        candidatos = ordenes.filter(x => claveCodigoActaV561_(x.codigoPedido) === pedidoClave);
-    }
+    // Un cliente puede tener varias órdenes. No relajar el cruce si se ingresaron ambos códigos.
     if(candidatos.length !== 1) return null;
 
     const item = candidatos[0] || {};
@@ -1063,91 +1067,119 @@ async function consultarFuenteVivaActaV561_(codigoOrden,codigoPedido){
 }
 
 async function consultarDatosAutomaticosFormularioActa(){
-    const codigoOrden = document.getElementById("actaCodigoOrden")?.value.trim() || "";
-    const codigoPedido = document.getElementById("actaCodigoPedido")?.value.trim() || "";
+    clearTimeout(temporizadorDatosAutomaticosActa);
+    const form = document.getElementById("formActa");
+    if(!form) return;
+    const leer = id => document.getElementById(id)?.value.trim() || "";
+    const codigoOrden = leer("actaCodigoOrden");
+    const codigoPedido = leer("actaCodigoPedido");
+    const identificador = leer("mv455Identificador");
+    const u = usuarioActualActas();
     const base = window._actaAutomaticosBase || {};
+
+    // Input y blur de la misma ficha comparten también la verificación en WIN.
+    if(consultaActaEnCurso?.vigente()) return consultaActaEnCurso.tarea;
+    const anterior = consultasCompletasActa.get(form);
+    if(anterior && anterior.vigente() && Date.now() - anterior.fecha < 15000) return;
+    const numeroConsulta = ++secuenciaDatosAutomaticosActa;
+    function vigente(){
+        const actual = usuarioActualActas();
+        const visible = leer("mv455Identificador");
+        // Validar pendientes completa el campo visible después de fijar orden y pedido.
+        const mismoCliente = visible === identificador || (!identificador && visible === codigoPedido);
+        return numeroConsulta === secuenciaDatosAutomaticosActa &&
+            document.getElementById("formActa") === form &&
+            leer("actaCodigoOrden") === codigoOrden && leer("actaCodigoPedido") === codigoPedido &&
+            mismoCliente &&
+            actual.usuario === u.usuario && actual.perfil === u.perfil &&
+            actual.sede === u.sede && actual.cuadrilla === u.cuadrilla;
+    }
+
     if(!codigoOrden && !codigoPedido){
-        pintarDatosAutomaticosActa(base, "Ingrese el código de orden o el código de pedido para consultar los datos automáticos.", "warn");
+        window._actaAutomaticosActuales = {};
+        pintarDatosAutomaticosActa({}, "Ingrese el código de orden o el código de pedido para consultar los datos automáticos.", "warn");
         return;
     }
 
-    const numeroConsulta = ++secuenciaDatosAutomaticosActa;
-    const vacioConsulta = Object.assign({}, base, {
-        sede:"",cuadrilla:"",fechaGestion:"",
-        tipoEjecucion:"",tipoPartida:"",dni:"",cliente:""
-    });
-    pintarDatosAutomaticosActa(vacioConsulta, "Buscando información actual en Mapa Operativo y Producción...", "");
-
-    try{
-        const u = usuarioActualActas();
-        let respuesta = await apiActas({
-            accion:"consultarDatosAutomaticosActa",
-            usuario:u.usuario,
-            codigoOrden:codigoOrden,
-            codigoPedido:codigoPedido,
-            __forzar:true
-        });
-        if(numeroConsulta !== secuenciaDatosAutomaticosActa) return;
-
-        let encontrados = Object.assign({}, respuesta.automaticos || {});
-
-        // V561: si la consulta tradicional no trae la identidad completa,
-        // se consulta la fuente viva WIN/MAPA con los mismos códigos.
-        if(
-            !encontrados.encontradoMapa ||
-            !encontrados.cuadrilla ||
-            !encontrados.fechaGestion ||
-            !encontrados.dni ||
-            !encontrados.cliente
-        ){
-            try{
-                const vivo = await consultarFuenteVivaActaV561_(codigoOrden,codigoPedido);
-                if(numeroConsulta !== secuenciaDatosAutomaticosActa) return;
-                if(vivo) encontrados = Object.assign({}, encontrados, vivo);
-            }catch(_){}
-        }
-
-        const esRegistroOriginal = codigoPedido === (base.codigoPedidoOriginal || "") && codigoOrden === (base.codigoOrdenOriginal || "");
-        const datos = Object.assign({}, base, encontrados);
-        if(esRegistroOriginal){
-            ["sede","cuadrilla","fechaGestion","tipoEjecucion","tipoPartida","dni","cliente"].forEach(k => {
-                if(!datos[k] && base[k]) datos[k] = base[k];
-            });
-        }
-
+    const esOriginal = codigoPedido === base.codigoPedidoOriginal && codigoOrden === base.codigoOrdenOriginal;
+    const inicial = esOriginal ? Object.assign({},base) : {};
+    function mostrar(datos, mensaje, clase, reintentar=false){
+        if(!vigente()) return;
         window._actaAutomaticosActuales = datos;
-        sincronizarSesionActasV561_(encontrados);
-
-        let mensaje = "";
-        let clase = "ok";
-        if(encontrados.encontradoMapa && encontrados.encontradoProduccion){
-            mensaje = "Datos actuales encontrados en Mapa Operativo y Producción.";
-        }else if(encontrados.encontradoMapa){
-            mensaje = "Mapa Operativo encontrado. La partida queda pendiente hasta que Producción tenga una coincidencia válida.";
-            clase = "warn";
-        }else{
-            mensaje = "No se encontró todavía la orden en la fuente actual. Revise los códigos o actualice Mapa Operativo.";
-            clase = "warn";
-        }
         pintarDatosAutomaticosActa(datos, mensaje, clase);
-    }catch(err){
-        if(numeroConsulta !== secuenciaDatosAutomaticosActa) return;
+        const estado = document.getElementById("actaAutoEstado");
+        if(!estado || !reintentar) return;
+        const boton = document.createElement("button");
+        boton.type = "button";
+        boton.className = "actas-btn sec";
+        boton.textContent = "Volver a consultar";
+        boton.onclick = () => {
+            if(!vigente() || boton.disabled) return;
+            boton.disabled = true;
+            return consultarDatosAutomaticosFormularioActa();
+        };
+        estado.appendChild(boton);
+    }
+
+    async function consultar(){
+        mostrar(inicial, "Consultando Mapa Operativo y Producción…", "");
+        let datos = {};
+        let error;
         try{
-            const vivo = await consultarFuenteVivaActaV561_(codigoOrden,codigoPedido);
-            if(numeroConsulta !== secuenciaDatosAutomaticosActa) return;
-            if(vivo){
-                const datos = Object.assign({}, base, vivo);
-                window._actaAutomaticosActuales = datos;
-                sincronizarSesionActasV561_(vivo);
-                pintarDatosAutomaticosActa(datos, vivo.encontradoProduccion ?
-                    "Datos actuales encontrados en WIN/MAPA y Producción." :
-                    "Orden encontrada en WIN/MAPA. La partida queda pendiente de actualización.",
-                    vivo.encontradoProduccion ? "ok" : "warn");
+            const respuesta = await apiActas({
+                accion:"consultarDatosAutomaticosActa", usuario:u.usuario,
+                codigoOrden, codigoPedido, __forzar:true
+            });
+            if(!vigente()) return;
+            datos = Object.assign({}, respuesta.automaticos || {});
+        }catch(err){
+            if(!vigente()) return;
+            error = err;
+            if(/permiso|otra cuadrilla|no autoriz|acceso denegado|sesión|\b40[13]\b/i.test(err.message)){
+                mostrar(inicial, err.message, "warn");
                 return;
             }
-        }catch(_){}
-        pintarDatosAutomaticosActa(vacioConsulta, "No se pudo consultar ahora: " + err.message, "warn");
+        }
+
+        if(!datos.encontradoMapa || !datos.cuadrilla || !datos.fechaGestion || !datos.dni || !datos.cliente){
+            mostrar(inicial, "Verificando la orden en WIN…", "");
+            try{
+                const vivo = await consultarFuenteVivaActaV561_(codigoOrden,codigoPedido);
+                if(!vigente()) return;
+                if(vivo){
+                    datos = Object.assign({}, datos, vivo);
+                    error = null;
+                }
+            }catch(err){
+                if(!vigente()) return;
+                error = err;
+            }
+        }
+
+        if(esOriginal){
+            for(const k of ["sede","cuadrilla","fechaGestion","tipoEjecucion","tipoPartida","dni","cliente"]){
+                if(!datos[k] && base[k]) datos[k] = base[k];
+            }
+        }
+        sincronizarSesionActasV561_(datos);
+        if(error){
+            mostrar(datos, "No se pudo completar la consulta. Revisa los códigos y vuelve a consultar antes de guardar.", "warn", true);
+        }else if(datos.encontradoMapa && datos.encontradoProduccion){
+            if(datos.cliente && datos.dni && datos.cuadrilla && datos.fechaGestion){
+                consultasCompletasActa.set(form, {vigente, fecha:Date.now()});
+            }
+            mostrar(datos, "Datos actuales encontrados en Mapa Operativo y Producción.", "ok");
+        }else if(datos.encontradoMapa){
+            mostrar(datos, "Mapa Operativo encontrado. La partida queda pendiente hasta que Producción tenga una coincidencia válida.", "warn");
+        }else{
+            mostrar(datos, "No se encontró la orden. Verifica los códigos y la actualización del Mapa Operativo.", "warn");
+        }
     }
+
+    const enCurso = {vigente, tarea:consultar()};
+    consultaActaEnCurso = enCurso;
+    try{ await enCurso.tarea; }
+    finally{ if(consultaActaEnCurso === enCurso) consultaActaEnCurso = null; }
 }
 
 async function mostrarFormularioActa(codigoPedidoPrefill, idActaPrefill){
