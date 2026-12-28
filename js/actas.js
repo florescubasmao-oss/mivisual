@@ -318,6 +318,10 @@ function estiloActas(){
         .actas-count{background:#dbeafe;color:#1e40af;border-radius:999px;padding:3px 8px;font-size:11px;font-weight:900;}
         .actas-process-card{background:#fff;border:1px solid #e5e7eb;border-radius:12px;padding:8px;margin-bottom:7px;}
         .actas-process-head{display:flex;justify-content:space-between;align-items:flex-start;gap:6px;margin-bottom:4px;}
+        .actas-process-head .mv614-check{display:inline-flex;align-items:center;gap:6px;padding:6px 8px;margin-bottom:5px;border-radius:8px;background:#dbeafe;color:#1e3a8a;font-size:12px;font-weight:800;cursor:pointer;}
+        .actas-process-head .mv614-checkbox{width:18px;height:18px;margin:0;accent-color:#166534;cursor:pointer;}
+        .actas-process-head .mv614-check:has(:checked){background:#dcfce7;color:#166534;}
+        .actas-process-head .mv658-directa{display:inline-block;font-size:11px;color:#854d0e;margin:0 0 5px 6px;}
         .actas-process-meta{font-size:10px;color:#64748b;line-height:1.25;}
         .actas-card-title{font-size:12px;font-weight:900;color:#0f172a;}
         .actas-unified-states{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:6px 0;}
@@ -868,7 +872,12 @@ function accionesEntregaCompactas(a){
 }
 
 function tarjetaActaGestionUnificada(a){
-    const selectorLote = elegibleLoteActasV614(a) ? `<label class="mv614-check"><input type="checkbox" class="mv614-checkbox" data-id="${limpiarHtmlActas(a.id)}" onchange="cambioSeleccionLoteActasV614(this)"> Seleccionar para OK</label>` : "";
+    const elegible = elegibleLoteActasV614(a);
+    const directa = elegible && esJefaturaAlmacenActas(usuarioActualActas().perfil) && !normalizarActas(a.resultadoAlmacen);
+    const selectorLote = elegible ? `<label class="mv614-check">
+        <input type="checkbox" class="mv614-checkbox" data-id="${limpiarHtmlActas(a.id)}"
+            aria-label="Seleccionar acta ${limpiarHtmlActas(a.numeroActa || a.id)} para OK" onchange="cambioSeleccionLoteActasV614(this)">
+        Seleccionar para OK</label>${directa ? '<span class="mv658-directa">Sin OK previo de Almacén</span>' : ''}` : "";
     const escaneoBtns = accionesEscaneoCompactas(a);
     const entregaBtns = accionesEntregaCompactas(a);
     return `<div class="actas-process-card ${claseEstadoMarcoActa(a)}" data-acta-id="${limpiarHtmlActas(a.id || "")}">
@@ -1666,27 +1675,33 @@ function renderListaCargosActas(lista){
 }
 
 
-/* V614: Solo escaneo correcto, máximo 40, sin tocar recepción ni observaciones. */
+/* V658: Jefatura puede finalizar el escaneo directamente, igual que en la validación individual. */
 const seleccionLoteActasV614 = new Set();
+let procesandoLoteActas = false;
 function elegibleLoteActasV614(a){
  const u=usuarioActualActas();
- if(!a || !a.id || !a.linkActa || esActaFaltantePendiente(a) || estaFinalizadaActa(a))return false;
+ if(!a || !a.id || !String(a.linkActa||"").trim() || esActaFaltantePendiente(a) || estaFinalizadaActa(a) || estaObservadaActa(a))return false;
  const alm=normalizarActas(a.resultadoAlmacen);
  const jef=normalizarActas(a.resultadoJefatura);
+ if(normalizarActas(a.estado)!=="PENDIENTE" || normalizarActas(a.estadoVisibleTecnico)==="FINALIZADO")return false;
  if(esAlmacenActas(u.perfil))return normalizarActas(a.sede)===normalizarActas(u.sede) && !alm && !jef;
- if(esJefaturaAlmacenActas(u.perfil))return alm==="CORRECTO" && !jef;
+ if(esJefaturaAlmacenActas(u.perfil))return (!alm || alm==="CORRECTO") && !jef;
  return false;
 }
 function barraLoteActasV614(){
+ const ayuda=esJefaturaAlmacenActas(usuarioActualActas().perfil)
+  ? "Puedes finalizar escaneos pendientes con o sin OK previo de Almacén."
+  : "Se registrará la primera validación de Almacén.";
  return '<div class="actas-card" style="background:#f8fafc;color:#0f172a;border:1px solid #94a3b8;padding:12px;margin-bottom:12px;border-radius:12px">' +
  '<b style="color:#0f172a">✅ Validación por lote (máximo 40 actas)</b>' +
- '<p style="color:#334155;font-size:12px">Marca solamente actas revisadas. Observaciones: una por una. No confirma entrega física.</p>' +
- '<b id="mv614Cantidad" style="color:#0f172a">0 seleccionadas</b> ' +
+ '<p style="color:#334155;font-size:12px">'+ayuda+' Marca solo los PDF revisados. La entrega física se confirma por separado.</p>' +
+ '<b id="mv614Cantidad" aria-live="polite" style="color:#0f172a">0 seleccionadas</b> ' +
  '<button type="button" class="actas-btn ok" id="mv614Ejecutar" onclick="confirmarLoteActasV614()" disabled>Validar OK seleccionadas</button>' +
  '<button type="button" class="actas-btn sec" onclick="limpiarSeleccionLoteActasV614()">Desmarcar</button></div>';
 }
 function cambioSeleccionLoteActasV614(el){
  const id=el.dataset.id;
+ if(procesandoLoteActas){el.checked=seleccionLoteActasV614.has(id);return;}
  if(el.checked){
   if(seleccionLoteActasV614.size>=40){el.checked=false;alert("Máximo 40 actas por lote.");return;}
   const a=(window._actasTodas||[]).find(x=>String(x.id)===id);
@@ -1694,36 +1709,91 @@ function cambioSeleccionLoteActasV614(el){
   seleccionLoteActasV614.add(id);
  }else seleccionLoteActasV614.delete(id);
  const label=document.getElementById("mv614Cantidad");
- if(label)label.textContent=seleccionLoteActasV614.size+" seleccionadas";
+ if(label)label.textContent=seleccionLoteActasV614.size===1?"1 seleccionada":seleccionLoteActasV614.size+" seleccionadas";
  const btn=document.getElementById("mv614Ejecutar");
  if(btn)btn.disabled=seleccionLoteActasV614.size===0;
 }
 function limpiarSeleccionLoteActasV614(){
+ if(procesandoLoteActas)return;
  seleccionLoteActasV614.clear();
  document.querySelectorAll(".mv614-checkbox").forEach(x=>x.checked=false);
  const c=document.getElementById("mv614Cantidad");if(c)c.textContent="0 seleccionadas";
  const b=document.getElementById("mv614Ejecutar");if(b)b.disabled=true;
 }
+// El listado abierto puede haberse quedado atrás mientras otra persona revisaba actas.
+// Una lectura para el lote de Jefatura evita usar un PDF reemplazado o ya observado.
+async function revisarLoteJefaturaV658(u, actas){
+ const sedes=new Set(actas.map(a=>normalizarActas(a.sede)));
+ const consulta={accion:"listarActasEscaneadas",usuario:u.usuario,estado:"PENDIENTE",__forzar:true};
+ if(sedes.size===1)consulta.sede=actas[0].sede;
+ const datos=await apiActas(consulta);
+ if(!datos || datos.ok!==true || datos.__cacheVencida || !Array.isArray(datos.actas) ||
+    (datos.perfil && normalizarActas(datos.perfil)!==u.perfil)){
+  throw new Error("No se pudo verificar la lista vigente. Actualiza la vista.");
+ }
+ const actuales=new Map();
+ for(const a of datos.actas){
+  const id=String(a.id);
+  actuales.set(id,actuales.has(id)?null:a);
+ }
+ for(const a of actas){
+  const actual=actuales.get(String(a.id));
+  if(!elegibleLoteActasV614(actual) ||
+     ["sede","linkActa","numeroActa","codigoOrden","codigoPedido","version","resultadoAlmacen"]
+       .some(k=>String(actual[k]??"")!==String(a[k]??""))){
+   throw new Error("Cambió el acta "+(a.numeroActa||a.id)+". Actualiza la vista y revisa el lote.");
+  }
+ }
+}
+
 async function confirmarLoteActasV614(){
  const u=usuarioActualActas();
- if(!(esAlmacenActas(u.perfil)||esJefaturaAlmacenActas(u.perfil)))return;
+ const jefatura=esJefaturaAlmacenActas(u.perfil);
+ if(procesandoLoteActas || !(esAlmacenActas(u.perfil)||jefatura))return;
  const ids=[...seleccionLoteActasV614];
  if(!ids.length||ids.length>40)return;
- const invalidos=ids.filter(id=>!elegibleLoteActasV614((window._actasTodas||[]).find(x=>String(x.id)===id)));
- if(invalidos.length){alert("Hay actas no elegibles. Actualiza el listado.");return;}
- const etapa=esAlmacenActas(u.perfil)?"primera validación de Almacén":"validación final de Jefatura";
- if(!confirm("¿Registrar OK en "+ids.length+" actas? Etapa: "+etapa+". Esta acción NO confirma la entrega física."))return;
+ const buscar=id=>(window._actasTodas||[]).find(x=>String(x.id)===id);
+ const actas=ids.map(buscar);
+ if(!actas.every(elegibleLoteActasV614)){alert("Hay actas no elegibles. Actualiza el listado.");return;}
+ const directas=jefatura ? actas.filter(a=>!normalizarActas(a.resultadoAlmacen)).length : 0;
+ const etapa=jefatura?"finalizar el escaneo":"registrar el OK de Almacén";
+ const cantidad=ids.length===1?"1 acta":ids.length+" actas";
+ const aviso=directas?"\n"+directas+" sin OK previo de Almacén.":"";
+ if(!confirm("¿Deseas "+etapa+" de "+cantidad+"?"+aviso+"\nLa entrega física se mantiene sin cambios."))return;
  const boton=document.getElementById("mv614Ejecutar");
- if(boton){boton.disabled=true;boton.textContent="Procesando 0 / "+ids.length;}
- let correctas=0,errores=[];
- for(const id of ids){
-  try{
-   await apiActas({accion:"validarActaEscaneada",usuario:u.usuario,id,resultado:"CORRECTO",motivoObservacion:""});
-   correctas++;
-  }catch(e){errores.push(id+": "+String(e.message||e));}
-  if(boton)boton.textContent="Procesando "+(correctas+errores.length)+" / "+ids.length;
+ const mismaSesion=()=>{
+  const actual=usuarioActualActas();
+  return u.usuario===actual.usuario && u.perfil===actual.perfil && u.sede===actual.sede;
+ };
+ procesandoLoteActas=true;
+ let correctas=0,errores=[],iniciado=false;
+ try{
+  if(boton){boton.disabled=true;boton.textContent="Verificando selección…";}
+  if(jefatura)await revisarLoteJefaturaV658(u,actas);
+  if(!mismaSesion() || boton!==document.getElementById("mv614Ejecutar") ||
+     !ids.every(id=>seleccionLoteActasV614.has(id)&&elegibleLoteActasV614(buscar(id)))){
+   throw new Error("Cambió la sesión o la selección. Revisa el lote.");
+  }
+  iniciado=true;
+  for(const id of ids){
+   if(!mismaSesion())break;
+   if(boton)boton.textContent="Procesando "+(correctas+errores.length+1)+" / "+ids.length;
+   try{
+    if(!elegibleLoteActasV614(buscar(id)))throw new Error("El acta cambió. Revisa su estado.");
+    const r=await apiActas({accion:"validarActaEscaneada",usuario:u.usuario,id,resultado:"CORRECTO",motivoObservacion:""});
+    if(!r || r.ok!==true || (r.id && String(r.id)!==id))throw new Error("Validación sin confirmar. Revisa el estado.");
+    correctas++;
+   }catch(e){errores.push(id+": "+String(e.message||e));}
+  }
+ }catch(e){
+  alert((iniciado?"Se interrumpió el lote. Revisa el estado antes de continuar. ":"No se envió el lote. ")+String(e.message||e));
+ }finally{
+  procesandoLoteActas=false;
+  if(boton){boton.textContent="Validar OK seleccionadas";boton.disabled=!seleccionLoteActasV614.size;}
  }
- alert("Validación finalizada. OK: "+correctas+". Errores: "+errores.length+(errores.length?"\\n"+errores.slice(0,6).join("\\n"):""));
+ if(!iniciado || !mismaSesion())return;
+ alert("Validación finalizada. OK: "+correctas+". Errores: "+errores.length+(errores.length?"\n"+errores.slice(0,6).join("\n"):""));
+ if(!document.getElementById("actasLista"))return;
  const vista=obtenerEstadoVistaActas();limpiarSeleccionLoteActasV614();
  await cargarActas({...vista,forzar:true});
 }

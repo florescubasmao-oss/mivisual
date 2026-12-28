@@ -207,9 +207,9 @@ test('la capa de lectura deja pasar exactamente un envío explícito por la API 
   assert.deepEqual(e.acciones(),[]);
 });
 test('el índice carga las versiones de Actas sin sustituir los controles de PDF y permisos',async()=>{
-  assert.match(leer('index.html'),/modulos_loader\.js\?v=V657-ACTAS/);
+  assert.match(leer('index.html'),/modulos_loader\.js\?v=V658-ACTAS-LOTE/);
   assert.match(leer('index.html'),/actas_tecnico_resiliente_v543\.js\?v=V657-ACTAS/);
-  assert.match(leer('js/modulos_loader.js'),/actas\.js\?v=V657-ACTAS/);
+  assert.match(leer('js/modulos_loader.js'),/actas\.js\?v=V658-ACTAS-LOTE/);
   const e=entorno(p=>p.accion===auto?timeout():{ok:true,ordenes:[fila]},'TECNICO',true);
   assert.ok(e.app.MV396_CONTROL_ACTAS_OK && e.app.MV555_ACTAS_CONFIRMACION_OK);
   assert.ok(e.app.MV593_ACTAS_TECNICO_INICIO_RAPIDO_OK);

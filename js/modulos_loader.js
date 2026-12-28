@@ -92,7 +92,7 @@
     },
     actas: {
       archivos: [
-        `./js/actas.js?v=V657-ACTAS-CONSULTA-20261226`,
+        `./js/actas.js?v=V658-ACTAS-LOTE-20261228`,
         `./js/actas_lote5_v613.js?v=V644-PDF-MOVIL-FIRMA-20261024`,
         `./js/actas_pdf_movil_v373.js?v=V408-RESTAURA-V403`,
         `./js/actas_correccion_v387.js?v=V651-CORRECCION-ALMACEN-20261201`,
