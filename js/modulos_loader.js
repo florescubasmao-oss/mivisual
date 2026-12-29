@@ -92,11 +92,11 @@
     },
     actas: {
       archivos: [
-        `./js/actas.js?v=V658-ACTAS-LOTE-20261228`,
+        `./js/actas.js?v=V659-ACTAS-GESTION-20261229`,
         `./js/actas_lote5_v613.js?v=V644-PDF-MOVIL-FIRMA-20261024`,
         `./js/actas_pdf_movil_v373.js?v=V408-RESTAURA-V403`,
         `./js/actas_correccion_v387.js?v=V651-CORRECCION-ALMACEN-20261201`,
-        `./js/actas_api_resiliente_v392.js?v=V646-CONFIRMACION-PUNTUAL-20261031`,
+        `./js/actas_api_resiliente_v392.js?v=V659-ACTAS-GESTION-20261229`,
         `./js/actas_observaciones_v393.js?v=V408-RESTAURA-V403`,
         `./js/actas_control_finalizadas_v396.js?v=V408-RESTAURA-V403`,
         `./js/actas_mantenimiento_v402.js?v=V453-ACTAS-EDICION-JEFATURA`,

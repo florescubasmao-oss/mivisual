@@ -467,7 +467,12 @@ async function escribirGeneralV556(s){
 async function apiV556(payload){
   const s=Object.assign({},payload||{});
   if(esLectura(s)){
-    if(s.accion===V524_ACCION_SNAPSHOT)return await leerCargaActasV524(s);
+    if(s.accion===V524_ACCION_SNAPSHOT){
+      // V659: el listado de Jefatura usa la memoria por sesión y estado de actas.js.
+      // No guardar el histórico entero ni mezclarlo con la vista de pendientes.
+      if(norm(localStorage.getItem("perfil"))==="JEFATURA ALMACEN")return await original(s);
+      return await leerCargaActasV524(s);
+    }
     return await original(s);
   }
 
