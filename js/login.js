@@ -70,6 +70,10 @@ async function login() {
                 localStorage.setItem("estado", estado);
                 localStorage.setItem("correo", correoSheet || "");
                 localStorage.setItem("nombresApellidos", nombresApellidos);
+                // La autorización de carga se obtiene aparte. No bloquea el menú ni cambia el perfil.
+                if (typeof window.mv660IngresoActas === "function") {
+                    window.mv660IngresoActas(usuario, clave).catch(()=>{});
+                }
 
                 document.getElementById("usuarioInfo").innerHTML = "";
                 document.getElementById("panelLogin").style.display = "none";
