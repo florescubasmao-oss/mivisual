@@ -149,6 +149,11 @@
   }
 
   function descargarPeriodo(){
+    const gestion=document.getElementById("actasGestionJefatura");
+    if(gestion && (gestion.dataset.vista!=="todas" || gestion.hasAttribute("aria-busy") || !Array.isArray(window._actasTodas))){
+      alert("Para descargar el mes completo, pulsa «Ver todas las actas» y espera a que termine la consulta.");
+      return;
+    }
     const select = document.getElementById("mv480PeriodoActas");
     const clave = select && select.value || "";
     if(!clave){

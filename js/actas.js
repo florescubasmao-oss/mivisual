@@ -4,6 +4,7 @@ const API_ACTAS = (window.MI_VISUAL_API_URL || "https://script.google.com/macros
 const ACTAS_CACHE_MS = 90 * 1000;
 const ACTAS_CACHE_MEMORIA = new Map();
 const ACTAS_PETICIONES_EN_CURSO = new Map();
+let revisionLecturaActas = 0;
 const ACTAS_LECTURAS_GET = new Set([
     "cargarGestionActas",
     "listarActasEscaneadas",
@@ -22,6 +23,7 @@ function claveCacheActas(payload){
 }
 
 function limpiarCacheActas(){
+    revisionLecturaActas++;
     ACTAS_CACHE_MEMORIA.clear();
 }
 
@@ -173,14 +175,21 @@ async function apiActas(payload){
     const forzar = !!solicitud.__forzar;
     delete solicitud.__forzar;
     const esLectura = ACTAS_LECTURAS_GET.has(solicitud.accion);
-    const clave = esLectura ? claveCacheActas(solicitud) : "";
+    const jefatura = esLectura && esJefaturaAlmacenActas(usuarioActualActas().perfil);
+    const consultaGestion = jefatura && solicitud.accion === "cargarGestionActas";
+    const lecturaAmplia = consultaGestion || (jefatura && ["listarActasEscaneadas","listarCargosActas"].includes(solicitud.accion));
+    // La lectura de la hoja puede superar 30 s. Dejarla terminar en lugar de iniciar otra igual.
+    const tiempoMs = lecturaAmplia ? 90000 : 30000;
+    const revision = revisionLecturaActas;
+    const contexto = lecturaAmplia ? JSON.stringify([usuarioActualActas(),revision]) : "";
+    const clave = esLectura ? contexto + claveCacheActas(solicitud) : "";
     const ahora = Date.now();
     const cacheado = esLectura ? ACTAS_CACHE_MEMORIA.get(clave) : null;
 
     if(esLectura && !forzar && cacheado && ahora - cacheado.fecha < ACTAS_CACHE_MS){
         return cacheado.data;
     }
-    if(esLectura && !forzar && ACTAS_PETICIONES_EN_CURSO.has(clave)){
+    if(esLectura && (!forzar || consultaGestion) && ACTAS_PETICIONES_EN_CURSO.has(clave)){
         return ACTAS_PETICIONES_EN_CURSO.get(clave);
     }
 
@@ -189,14 +198,14 @@ async function apiActas(payload){
             let data;
             if(typeof mv336ApiGet === "function"){
                 try{
-                    data = await mv336ApiGet(API_ACTAS, solicitud, {intentos:2, tiempoMs:30000});
+                    data = await mv336ApiGet(API_ACTAS, solicitud, {intentos:lecturaAmplia ? 1 : 2, tiempoMs});
                 }catch(error){
                     // Solo Actas: ultimo intento GET ante 404 con URL nueva.
                     if(!/\(404\)/.test(String(error && error.message || "")))throw error;
                     const nuevaConsulta=Object.assign({},solicitud,{
                         _actasConsulta:Date.now()+"-"+Math.random().toString(36).slice(2)
                     });
-                    data = await mv336ApiGet(API_ACTAS, nuevaConsulta, {intentos:1, tiempoMs:30000});
+                    data = await mv336ApiGet(API_ACTAS, nuevaConsulta, {intentos:1, tiempoMs});
                 }
             }else{
                 const parametros = new URLSearchParams();
@@ -205,7 +214,7 @@ async function apiActas(payload){
                 });
                 const url = API_ACTAS + (API_ACTAS.includes("?") ? "&" : "?") + parametros.toString();
                 const controlador = typeof AbortController === "function" ? new AbortController() : null;
-                const temporizador = controlador ? setTimeout(()=>controlador.abort(),30000) : null;
+                const temporizador = controlador ? setTimeout(()=>controlador.abort(),tiempoMs) : null;
                 try{
                     const res = await fetch(url,{method:"GET",cache:"no-store",redirect:"follow",headers:{"Accept":"application/json"},signal:controlador?controlador.signal:undefined});
                     const texto = (await res.text()).trim();
@@ -218,11 +227,19 @@ async function apiActas(payload){
                 }
             }
             if(!data || data.ok === false) throw new Error((data && data.error) || "No se pudo completar la consulta de Actas.");
+            if(lecturaAmplia && contexto !== JSON.stringify([usuarioActualActas(),revisionLecturaActas])){
+                throw new Error("Cambió la sesión o se actualizaron las actas. Actualiza la vista.");
+            }
+            if(consultaGestion && (!Array.isArray(data.actas) || data.ok !== true || data.__cacheVencida ||
+                (data.perfil && !esJefaturaAlmacenActas(data.perfil)) ||
+                (data.registros != null && Number(data.registros) !== data.actas.length))){
+                throw new Error("No se pudo confirmar el listado de actas. Actualiza la vista.");
+            }
             ACTAS_CACHE_MEMORIA.set(clave,{fecha:Date.now(),data});
             return data;
         }catch(error){
             // Ante una falla breve, conserva la última vista disponible en memoria.
-            if(cacheado && cacheado.data) return Object.assign({},cacheado.data,{__cacheVencida:true});
+            if(!lecturaAmplia && cacheado && cacheado.data) return Object.assign({},cacheado.data,{__cacheVencida:true});
             if(error && error.name === "AbortError") throw new Error("La consulta de Actas tardó demasiado. Pulse Actualizar vista.");
             throw error;
         }finally{
@@ -271,6 +288,12 @@ function estiloActas(){
         .actas-head h2{margin:0 0 6px;font-size:22px;}
         .actas-head p{margin:0;opacity:.92;font-size:13px;line-height:1.4;}
         .actas-actions{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0;}
+        .actas-alcance{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:12px;padding:12px 14px;border-radius:12px;background:#e0f2fe;color:#0c4a6e;font-size:13px;}
+        .actas-alcance strong{display:block;font-size:15px;margin-bottom:3px;}
+        .actas-wrap[data-vista="pendientes"] #actasResumen,
+        .actas-wrap[data-vista="pendientes"] #mv480BtnDescargar,
+        .actas-wrap[data-vista="pendientes"] .mv480-descarga-titulo,
+        .actas-wrap[data-vista="pendientes"] #mv480ConteoActas{display:none!important}
         .actas-btn{border:0;border-radius:12px;padding:10px 13px;font-weight:900;cursor:pointer;box-shadow:0 4px 12px rgba(15,23,42,.12);text-decoration:none;display:inline-block;font-size:13px;}
         .actas-btn.ok{background:#16a34a;color:white;}
         .actas-btn.warn{background:#f59e0b;color:#111827;}
@@ -424,18 +447,22 @@ function mostrarGestionActas(){
 
     mostrarPantalla(`
         ${estiloActas()}
-        <div class="actas-wrap">
+        <div class="actas-wrap" ${esJefaturaAlmacenActas(u.perfil) ? 'id="actasGestionJefatura" data-vista="pendientes"' : ""}>
             <div class="actas-head">
                 <h2>📄 Gestión de Actas</h2>
                 <p>${subtitulo}</p>
             </div>
+            ${esJefaturaAlmacenActas(u.perfil) ? `<div class="actas-alcance">
+                <div id="actasAlcance" role="status"></div>
+                <button type="button" class="actas-btn blue" id="actasCambiarVista" onclick="cargarActas({cambiarVista:true,forzar:true})">Ver todas las actas</button>
+            </div>` : ""}
             <div class="actas-actions">
                 ${(u.perfil === "TECNICO" || esAlmacenActas(u.perfil)) ? `<button class="actas-btn ok" onclick="mostrarFormularioActa()">+ Subir Acta PDF</button>` : ""}
                 ${u.perfil === "TECNICO" ? `<button class="actas-btn blue" type="button" onclick="window.mv613MostrarLoteActas()">📄 Subir hasta 5 PDF</button>` : ""}
                 ${(esAlmacenActas(u.perfil) || esJefaturaAlmacenActas(u.perfil)) ? `<button class="actas-btn orange" onclick="mostrarFormularioActaFaltante()">⚠ Registrar acta faltante</button>` : ""}
                 ${(esAlmacenActas(u.perfil) || esJefaturaAlmacenActas(u.perfil)) ? `<button class="actas-btn ok" onclick="mostrarRecepcionMasivaActas()">📦 Recibir varias actas</button>` : ""}
                 ${(esAlmacenActas(u.perfil) || esJefaturaAlmacenActas(u.perfil)) ? `<button class="actas-btn blue" onclick="actualizarDatosAutomaticosActasFrontend(this)">🧩 Actualizar datos automáticos</button>` : ""}
-                <button class="actas-btn sec" onclick="cargarActas({forzar:true})">🔄 Actualizar vista</button>
+                <button id="actasActualizarVista" class="actas-btn sec" onclick="cargarActas({forzar:true})">🔄 Actualizar vista</button>
             </div>
             <div id="actasResumen"></div>
             <div id="actasFiltros"></div>
@@ -444,7 +471,8 @@ function mostrarGestionActas(){
         </div>
     `);
     cargarActas();
-    if(esAlmacenActas(u.perfil) || esJefaturaAlmacenActas(u.perfil)) cargarHistorialCargosActas();
+    if(esJefaturaAlmacenActas(u.perfil)) prepararHistorialCargosActas();
+    else if(esAlmacenActas(u.perfil)) cargarHistorialCargosActas();
 }
 
 async function actualizarDatosAutomaticosActasFrontend(btn){
@@ -508,6 +536,11 @@ function construirFiltrosActas(actas){
         <div id="actasFiltroResultado" class="actas-filter-result"></div>
     </div>`;
     actualizarCuadrillasFiltroActas(true);
+    if(document.getElementById("actasGestionJefatura")?.dataset.vista === "pendientes"){
+        const selector = document.getElementById("filtroActaEstado");
+        selector?.querySelector('option[value="FINALIZADA"]')?.remove();
+        if(selector) selector.options[0].textContent = "Todas las pendientes de cierre";
+    }
 }
 
 function actualizarCuadrillasFiltroActas(conservarSeleccion){
@@ -550,7 +583,8 @@ function aplicarFiltrosActas(opciones){
         return true;
     });
     const resultado = document.getElementById("actasFiltroResultado");
-    if(resultado) resultado.textContent = `${filtradas.length} de ${todas.length} actas visibles. Los indicadores superiores muestran el total del periodo, sin aplicar el filtro.`;
+    if(resultado) resultado.textContent = `${filtradas.length} de ${todas.length} actas visibles.` +
+        (document.getElementById("actasGestionJefatura")?.dataset.vista === "pendientes" ? "" : " Los indicadores superiores muestran el total del periodo, sin aplicar el filtro.");
     renderActasFiltradas(filtradas, opciones || {});
 }
 
@@ -589,33 +623,87 @@ function renderActasFiltradas(actas, opciones){
     restaurarEstadoVistaActas(opciones);
 }
 
+// V659: el alcance pertenece a esta pantalla. Al validar un lote se recarga
+// la misma vista. Una respuesta tardía no debe pintar otra pantalla o sesión.
+function prepararLecturaJefatura(gestion, opciones){
+    if(opciones.cambiarVista){
+        gestion.dataset.vista = gestion.dataset.vista === "pendientes" ? "todas" : "pendientes";
+        const estado = document.getElementById("filtroActaEstado");
+        if(estado) estado.value = "";
+        // El mes elegido en el historial puede no tener pendientes.
+        delete document.getElementById("actasLista").dataset.mv519aPeriodoInicial;
+    }
+    const pendientes = gestion.dataset.vista === "pendientes";
+    const cambio = document.getElementById("actasCambiarVista");
+    const actualizar = document.getElementById("actasActualizarVista");
+    const alcance = document.getElementById("actasAlcance");
+    const filtros = document.getElementById("actasFiltros");
+    cambio.textContent = pendientes ? "Ver todas las actas" : "Ver solo pendientes";
+    alcance.innerHTML = pendientes
+        ? "<strong>Pendientes de cierre</strong>Incluye observadas y faltantes. Para consultar finalizadas o descargar el mes, pulsa «Ver todas las actas»."
+        : "<strong>Todas las actas</strong>Consulta y descarga por período.";
+    actualizar.disabled = cambio.disabled = true;
+    gestion.setAttribute("aria-busy","true");
+    filtros.hidden = true;
+    document.getElementById("mv480DescargaActas")?.remove();
+    window._actasTodas = null;
+    limpiarSeleccionLoteActasV614();
+    return {pendientes, terminar(){
+        gestion.removeAttribute("aria-busy");
+        actualizar.disabled = cambio.disabled = false;
+        filtros.hidden = !Array.isArray(window._actasTodas);
+    }};
+}
+
 async function cargarActas(opciones){
     const u = usuarioActualActas();
     opciones = opciones || {};
     const lista = document.getElementById("actasLista");
     const resumen = document.getElementById("actasResumen");
+    const gestion = document.getElementById("actasGestionJefatura");
+    if(gestion && (!esJefaturaAlmacenActas(u.perfil) || procesandoLoteActas || gestion.hasAttribute("aria-busy"))) return;
+    const contexto = JSON.stringify(u);
+    const vigente = () => lista === document.getElementById("actasLista") && JSON.stringify(usuarioActualActas()) === contexto;
+    const vista = gestion && prepararLecturaJefatura(gestion,opciones);
+    const solicitud = {accion:"cargarGestionActas", usuario:u.usuario, __forzar:!!opciones.forzar};
+    if(vista?.pendientes) solicitud.estado = "PENDIENTE";
+    if(gestion && resumen) resumen.innerHTML = "";
     if(lista) lista.innerHTML = `<div class="actas-card actas-empty">⏳ Cargando actas...</div>`;
+    const espera = gestion && setTimeout(()=>{
+        if(vigente()) lista.innerHTML = '<div class="actas-card actas-empty" role="status">La consulta sigue en curso. Se mostrará la lista al terminar.</div>';
+    },10000);
     if(resumen && !resumen.innerHTML.trim()) resumen.innerHTML = `<div class="actas-card actas-empty">Preparando resumen...</div>`;
     try{
         // V340: listado y resumen llegan juntos; se evita leer dos veces la misma hoja.
-        const data = await apiActas({accion:"cargarGestionActas", usuario:u.usuario, __forzar:!!opciones.forzar});
-        const actas = data.actas || [];
+        const data = await apiActas(solicitud);
+        if(!vigente()) return;
+        const actas = vista?.pendientes ? data.actas.filter(a=>normalizarActas(a.estado)==="PENDIENTE" && !estaFinalizadaActa(a)) : data.actas || [];
         window._actasTodas = actas;
-        pintarResumenActas(data.resumen || data);
+        if(!vista?.pendientes) pintarResumenActas(data.resumen || data);
         construirFiltrosActas(actas);
         if(data.__cacheVencida && resumen){
             resumen.insertAdjacentHTML("afterbegin",`<div class="actas-msg" style="background:#fffbeb;color:#92400e;border:1px solid #f59e0b;margin-bottom:8px;">Mostrando la última información disponible mientras se restablece la conexión.</div>`);
         }
         if(actas.length === 0){
-            if(lista) lista.innerHTML = `<div class="actas-card actas-empty">No hay actas registradas.</div>`;
+            if(lista) lista.innerHTML = `<div class="actas-card actas-empty">${vista?.pendientes ? "No hay actas pendientes de cierre." : "No hay actas registradas."}</div>`;
             const resultado = document.getElementById("actasFiltroResultado");
             if(resultado) resultado.textContent = "0 actas visibles.";
             return;
         }
         aplicarFiltrosActas(opciones);
     }catch(err){
+        if(!vigente()) return;
+        if(gestion) window._actasTodas = null;
         if(resumen) resumen.innerHTML = "";
-        if(lista) lista.innerHTML = `<div class="actas-msg err">❌ ${limpiarHtmlActas(err.message)}<br><button class="actas-btn sec" style="margin-top:10px" onclick="cargarActas({forzar:true})">Reintentar</button></div>`;
+        const mensaje = gestion && /tardó demasiado|timeout|abort/i.test(err.message)
+            ? (vista.pendientes ? "No se recibió la lista de pendientes a tiempo. Puedes reintentar la consulta." : "No se recibió el historial completo a tiempo. Puedes volver a las pendientes o reintentar.")
+            : err.message;
+        if(lista) lista.innerHTML = `<div class="actas-msg err">❌ ${limpiarHtmlActas(mensaje)}<br><button class="actas-btn sec" style="margin-top:10px" onclick="cargarActas({forzar:true})">Reintentar</button></div>`;
+    }finally{
+        if(gestion){
+            clearTimeout(espera);
+            if(vigente()) vista.terminar();
+        }
     }
 }
 function obtenerEstadoVistaActas(){
@@ -1424,8 +1512,11 @@ async function guardarActa(btn){
 async function verDetalleActa(id){
     try{
         const u = usuarioActualActas();
-        const data = await apiActas({accion:"listarActasEscaneadas", usuario:u.usuario});
-        const a = (data.actas || []).find(x => x.id === id);
+        // El botón de detalle pertenece a la fila ya disponible. Validar o
+        // modificar sigue exigiendo las comprobaciones originales del servidor.
+        const local = esJefaturaAlmacenActas(u.perfil) && document.getElementById("actasGestionJefatura")
+            && (window._actasTodas || []).find(x=>x.id===id);
+        const a = local || (await apiActas({accion:"listarActasEscaneadas", usuario:u.usuario})).actas?.find(x=>x.id===id);
         if(!a) throw new Error("No se encontró el acta");
         alert(`DETALLE DE ACTA
 
@@ -1630,16 +1721,35 @@ function descargarPdfBase64CargoActas(base64,nombre){
     const a=document.createElement("a");a.href=url;a.download=nombre||"cargo_actas.pdf";document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),3000);
 }
 
+function prepararHistorialCargosActas(){
+    const cont = document.getElementById("actasCargosHistorial");
+    if(!cont) return;
+    window._cargosActas = [];
+    cont.innerHTML = '<details class="actas-cargos-history"><summary>📚 Historial de cargos</summary><div class="actas-cargos-body"></div></details>';
+    const panel = cont.querySelector("details");
+    panel.ontoggle = () => {
+        if(!panel.open) return;
+        panel.ontoggle = null;
+        cargarHistorialCargosActas();
+    };
+}
+
 async function cargarHistorialCargosActas(){
     const cont=document.getElementById("actasCargosHistorial");
     if(!cont)return;
     const u=usuarioActualActas();
-    cont.innerHTML=`<details class="actas-cargos-history"><summary>📚 Historial de cargos</summary><div class="actas-cargos-body">Cargando historial...</div></details>`;
+    const abierto=!!cont.querySelector("details")?.open;
+    const vigente=()=>document.getElementById("actasCargosHistorial")===cont && JSON.stringify(usuarioActualActas())===JSON.stringify(u);
+    cont.innerHTML=`<details class="actas-cargos-history" ${abierto?"open":""}><summary>📚 Historial de cargos</summary><div class="actas-cargos-body">Cargando historial...</div></details>`;
     try{
         const data=await apiActas({accion:"listarCargosActas",usuario:u.usuario});
+        if(!vigente())return;
         window._cargosActas=data.cargos||[];
         renderHistorialCargosActas();
-    }catch(err){cont.innerHTML=`<details class="actas-cargos-history"><summary>📚 Historial de cargos</summary><div class="actas-cargos-body"><div class="actas-msg err">❌ ${limpiarHtmlActas(err.message)}</div></div></details>`;}
+    }catch(err){
+        if(!vigente())return;
+        cont.querySelector(".actas-cargos-body").innerHTML=`<div class="actas-msg err">❌ ${limpiarHtmlActas(err.message)} <button type="button" class="actas-btn sec" onclick="cargarHistorialCargosActas()">Reintentar historial</button></div>`;
+    }
 }
 
 function renderHistorialCargosActas(){
@@ -1647,7 +1757,7 @@ function renderHistorialCargosActas(){
     const lista=window._cargosActas||[];
     const sedes=[...new Set(lista.map(x=>x.sede).filter(Boolean))].sort();
     const cuadrillas=[...new Set(lista.map(x=>x.cuadrilla).filter(Boolean))].sort();
-    cont.innerHTML=`<details class="actas-cargos-history"><summary>📚 Historial de cargos <span class="actas-count">${lista.length}</span></summary><div class="actas-cargos-body">
+    cont.innerHTML=`<details class="actas-cargos-history" ${cont.querySelector("details")?.open?"open":""}><summary>📚 Historial de cargos <span class="actas-count">${lista.length}</span></summary><div class="actas-cargos-body">
         <div class="actas-cargos-filtros">
             <div class="actas-filter-field"><label>N.º cargo</label><input id="fCargoNumero" oninput="aplicarFiltrosCargosActas()" placeholder="Buscar cargo"></div>
             <div class="actas-filter-field"><label>Fecha entrega</label><input type="date" id="fCargoFecha" onchange="aplicarFiltrosCargosActas()"></div>
