@@ -27,6 +27,16 @@ function limpiarCacheActas(){
     ACTAS_CACHE_MEMORIA.clear();
 }
 
+// V662: un cambio en los datos permite renovar la lista. Un cambio de sesión no.
+class LecturaActasDesactualizada extends Error {
+    constructor(){
+        super("Se actualizaron las actas. Vuelve a consultar la lista.");
+    }
+}
+
+function contextoJefaturaActas(u){
+    return JSON.stringify([u,localStorage.getItem("nivel"),localStorage.getItem("estado")]);
+}
 
 function usuarioActualActas(){
     return {
@@ -181,7 +191,8 @@ async function apiActas(payload){
     // La lectura de la hoja puede superar 30 s. Dejarla terminar en lugar de iniciar otra igual.
     const tiempoMs = lecturaAmplia ? 90000 : 30000;
     const revision = revisionLecturaActas;
-    const contexto = lecturaAmplia ? JSON.stringify([usuarioActualActas(),revision]) : "";
+    const sesionLectura = lecturaAmplia ? contextoJefaturaActas(usuarioActualActas()) : "";
+    const contexto = lecturaAmplia ? JSON.stringify([sesionLectura,revision]) : "";
     const clave = esLectura ? contexto + claveCacheActas(solicitud) : "";
     const ahora = Date.now();
     const cacheado = esLectura ? ACTAS_CACHE_MEMORIA.get(clave) : null;
@@ -227,14 +238,15 @@ async function apiActas(payload){
                 }
             }
             if(!data || data.ok === false) throw new Error((data && data.error) || "No se pudo completar la consulta de Actas.");
-            if(lecturaAmplia && contexto !== JSON.stringify([usuarioActualActas(),revisionLecturaActas])){
-                throw new Error("Cambió la sesión o se actualizaron las actas. Actualiza la vista.");
+            if(lecturaAmplia && sesionLectura !== contextoJefaturaActas(usuarioActualActas())){
+                throw new Error("Cambió la sesión. Vuelve a abrir Gestión de Actas.");
             }
             if(consultaGestion && (!Array.isArray(data.actas) || data.ok !== true || data.__cacheVencida ||
                 (data.perfil && !esJefaturaAlmacenActas(data.perfil)) ||
                 (data.registros != null && Number(data.registros) !== data.actas.length))){
                 throw new Error("No se pudo confirmar el listado de actas. Actualiza la vista.");
             }
+            if(lecturaAmplia && revision !== revisionLecturaActas) throw new LecturaActasDesactualizada();
             ACTAS_CACHE_MEMORIA.set(clave,{fecha:Date.now(),data});
             return data;
         }catch(error){
@@ -662,9 +674,13 @@ async function cargarActas(opciones){
     const resumen = document.getElementById("actasResumen");
     const gestion = document.getElementById("actasGestionJefatura");
     if(gestion && (!esJefaturaAlmacenActas(u.perfil) || procesandoLoteActas || gestion.hasAttribute("aria-busy"))) return;
-    const contexto = JSON.stringify(u);
-    const vigente = () => lista === document.getElementById("actasLista") && JSON.stringify(usuarioActualActas()) === contexto;
+    const contexto = gestion ? contextoJefaturaActas(u) : JSON.stringify(u);
     const vista = gestion && prepararLecturaJefatura(gestion,opciones);
+    const mismaVista = () => lista === document.getElementById("actasLista") &&
+        (!gestion || (gestion === document.getElementById("actasGestionJefatura") &&
+            gestion.dataset.vista === (vista.pendientes ? "pendientes" : "todas")));
+    const vigente = () => mismaVista() &&
+        (gestion ? contextoJefaturaActas(usuarioActualActas()) : JSON.stringify(usuarioActualActas())) === contexto;
     const solicitud = {accion:"cargarGestionActas", usuario:u.usuario, __forzar:!!opciones.forzar};
     if(vista?.pendientes) solicitud.estado = "PENDIENTE";
     if(gestion && resumen) resumen.innerHTML = "";
@@ -674,9 +690,22 @@ async function cargarActas(opciones){
     },10000);
     if(resumen && !resumen.innerHTML.trim()) resumen.innerHTML = `<div class="actas-card actas-empty">Preparando resumen...</div>`;
     try{
-        // V340: listado y resumen llegan juntos; se evita leer dos veces la misma hoja.
-        const data = await apiActas(solicitud);
-        if(!vigente()) return;
+        // Renovar una sola vez el GET de esta pantalla, sin volver a alternar la vista
+        // ni ejecutar la operación que cambió las actas.
+        let data;
+        for(let intento=0; intento<2; intento++){
+            const revision = revisionLecturaActas;
+            try{
+                data = await apiActas(intento ? {...solicitud,__forzar:true} : solicitud);
+                if(!vigente()) return;
+                if(gestion && revision !== revisionLecturaActas) throw new LecturaActasDesactualizada();
+                break;
+            }catch(error){
+                if(!gestion || !(error instanceof LecturaActasDesactualizada) || intento || procesandoLoteActas || !vigente()) throw error;
+                clearTimeout(espera);
+                lista.innerHTML = '<div class="actas-card actas-empty" role="status">Se actualizaron las actas. Consultando la lista más reciente…</div>';
+            }
+        }
         const actas = vista?.pendientes ? data.actas.filter(a=>normalizarActas(a.estado)==="PENDIENTE" && !estaFinalizadaActa(a)) : data.actas || [];
         window._actasTodas = actas;
         if(!vista?.pendientes) pintarResumenActas(data.resumen || data);
@@ -703,6 +732,11 @@ async function cargarActas(opciones){
         if(gestion){
             clearTimeout(espera);
             if(vigente()) vista.terminar();
+            else if(mismaVista()){
+                gestion.removeAttribute("aria-busy");
+                if(resumen) resumen.innerHTML = "";
+                if(lista) lista.innerHTML = '<div class="actas-msg" role="status">Cambió la sesión. Vuelve a abrir Gestión de Actas desde el menú.</div>';
+            }
         }
     }
 }
