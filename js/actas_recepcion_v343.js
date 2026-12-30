@@ -18,6 +18,20 @@
   }
   let temporizadorValidacionV343 = null;
   let secuenciaValidacionV343 = 0;
+  let aperturaV663 = 0;
+  let sesionRecepcionV663 = "";
+
+  function sesionV663(){
+    const u=window.usuarioActualActas();
+    return JSON.stringify([u.usuario,u.perfil,u.sede,localStorage.getItem("estado"),localStorage.getItem("nivel")]);
+  }
+
+  function seleccionV663(){
+    const sede=document.getElementById("cargoActasSede")?.value;
+    const valor=document.getElementById("cargoActasCuadrilla")?.value;
+    if(!valor || sesionRecepcionV663!==sesionV663()) return null;
+    return (window._cuadrillasRecepcionActas||[]).find(x=>x.sede===sede && x.cuadrilla===valor);
+  }
 
   function normalizarV343(v){
     return String(v ?? "").toUpperCase().normalize("NFD")
@@ -50,7 +64,9 @@
   function estilosV343(){
     return `<style id="ra343Estilos">
       .ra343-card{background:#fff;border:1px solid #dbe3ee;border-radius:18px;padding:16px;box-shadow:0 8px 22px rgba(15,23,42,.10);color:#0f172a}
-      .ra343-selects{display:grid;grid-template-columns:1fr 1.4fr;gap:10px;margin-bottom:14px}
+      .ra343-selects{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.4fr);gap:10px;margin-bottom:14px}
+      .ra343-selects .ra343-field{min-width:0}
+      #ra663Detalle{font-size:13px;line-height:1.45;overflow-wrap:anywhere;margin:-4px 0 12px;color:#175c50}
       .ra343-field label{display:block;color:#334155!important;text-shadow:none!important;font-size:12px;font-weight:900;margin:0 0 5px}
       .ra343-field select{width:100%;box-sizing:border-box;border:1px solid #cbd5e1;border-radius:12px;padding:11px;background:#fff;color:#0f172a;font-weight:800}
       .ra343-headrow{display:grid;grid-template-columns:42px minmax(150px,1fr) minmax(180px,1.45fr) 95px 42px;gap:8px;align-items:center;padding:0 8px 6px;color:#64748b;font-size:11px;font-weight:900;text-transform:uppercase}
@@ -91,7 +107,7 @@
       <div class="ra343-num">${indice}</div>
       <input class="ra343-input" id="ra343Numero${indice}" value="${escaparV343(valor||"")}" inputmode="numeric"
         autocomplete="off" placeholder="Número de acta"
-        oninput="ra343ProgramarValidacion()" onblur="ra343ValidarAhora()"
+        oninput="ra343ProgramarValidacion()" onblur="ra343ValidarAhora(true)"
         onkeydown="ra343Tecla(event,${indice})" onpaste="ra343Pegar(event,${indice})">
       <div class="ra343-state" id="ra343Estado${indice}">${estadoHtmlV343("VACIA","")}</div>
       <label class="ra343-check"><input id="ra343Recibir${indice}" type="checkbox" disabled onchange="ra343ActualizarResumen()"> Recibir</label>
@@ -180,20 +196,29 @@
     }
     const btn=document.getElementById("ra343Confirmar");
     if(btn){
-      btn.disabled=seleccionadas.length===0;
+      btn.disabled=seleccionadas.length===0||!!btn.dataset.enviando;
       btn.textContent=seleccionadas.length?`Confirmar recepción (${seleccionadas.length})`:"Confirmar recepción";
     }
   }
 
-  async function validarAhoraV343(){
+  async function validarAhoraV343(alSalir){
+    if(alSalir && !temporizadorValidacionV343) return;
     clearTimeout(temporizadorValidacionV343);
+    temporizadorValidacionV343=null;
+    const secuencia=++secuenciaValidacionV343;
     const filas=numerosFilasV343();
-    const cuadrilla=document.getElementById("cargoActasCuadrilla")?.value||"";
+    const seleccion=seleccionV663();
+    const cuadrilla=seleccion?.cuadrilla;
     const mensaje=document.getElementById("ra343Mensaje");
+    const detalle=document.getElementById("ra663Detalle");
+    if(detalle) detalle.textContent=seleccion?.historica
+      ? "Histórica · "+seleccion.sede+" · "+cuadrilla+" · "+seleccion.pendientesFisicos+
+        (seleccion.pendientesFisicos===1?" entrega física pendiente.":" entregas físicas pendientes.")+" Se validará cada número."
+      : "";
+    if(mensaje) mensaje.innerHTML="";
 
     if(!filas.length){
       limpiarEstadosV343();
-      if(mensaje) mensaje.innerHTML="";
       return;
     }
     if(!cuadrilla){
@@ -205,13 +230,12 @@
       return;
     }
 
-    const secuencia=++secuenciaValidacionV343;
     filas.forEach(x=>{
       x.estado.innerHTML=estadoHtmlV343("BUSCANDO","");
-      x.check.disabled=true;
+      x.check.checked=false;x.check.disabled=true;
       x.fila.dataset.estado="BUSCANDO";
     });
-    if(mensaje) mensaje.innerHTML="";
+    actualizarResumenV343();
 
     try{
       const u=window.usuarioActualActas();
@@ -219,15 +243,22 @@
         accion:"validarRecepcionMasivaActas",
         usuario:u.usuario,
         cuadrilla,
+        ...(seleccion.historica?{recepcionV663:"HISTORICA",sede:seleccion.sede,__forzar:true}:{}),
         numerosActa:filas.map(x=>x.valor).join("\n")
       });
-      if(secuencia!==secuenciaValidacionV343) return;
+      if(secuencia!==secuenciaValidacionV343 || seleccion!==seleccionV663()) return;
       const resultados=data.resultados||[];
+      if(seleccion.historica && (data.ok!==true || data.__cacheVencida || data.sede!==seleccion.sede || data.cuadrilla!==cuadrilla ||
+        resultados.length!==filas.length || resultados.some(r=>r.estado==="VALIDA" &&
+          (!r.historicaV663 || !r.id || r.sede!==seleccion.sede || r.cuadrilla!==cuadrilla)))){
+        throw Error("No se pudo confirmar la sede y la cuadrilla histórica. Vuelva a consultar.");
+      }
       filas.forEach((x,i)=>{
         const r=resultados[i]||{estado:"NO_REGISTRADA",detalle:"No se recibió respuesta para este número."};
         x.estado.innerHTML=estadoHtmlV343(r.estado,r.detalle||"");
         x.fila.dataset.estado=normalizarV343(r.estado);
         x.fila.dataset.id=r.id||"";
+        x.fila.dataset.ingresado=x.valor;
         x.fila.dataset.numero=r.numeroActa||x.valor;
         const valida=normalizarV343(r.estado)==="VALIDA";
         x.check.disabled=!valida;
@@ -235,7 +266,7 @@
       });
       actualizarResumenV343(data);
     }catch(error){
-      if(secuencia!==secuenciaValidacionV343) return;
+      if(secuencia!==secuenciaValidacionV343 || seleccion!==seleccionV663()) return;
       filas.forEach(x=>{
         x.estado.innerHTML=estadoHtmlV343("VACIA","No se pudo consultar.");
         x.check.checked=false;x.check.disabled=true;x.fila.dataset.estado="";
@@ -247,6 +278,8 @@
 
   function programarValidacionV343(){
     clearTimeout(temporizadorValidacionV343);
+    ++secuenciaValidacionV343;
+    limpiarEstadosV343();
     temporizadorValidacionV343=setTimeout(validarAhoraV343,550);
   }
 
@@ -275,13 +308,21 @@
   }
 
   function actualizarCuadrillasV343(){
+    clearTimeout(temporizadorValidacionV343);
+    temporizadorValidacionV343=null;
+    ++secuenciaValidacionV343;
     const sede=normalizarV343(document.getElementById("cargoActasSede")?.value||"");
     const select=document.getElementById("cargoActasCuadrilla");
     const lista=(window._cuadrillasRecepcionActas||[]).filter(x=>normalizarV343(x.sede)===sede);
     if(select){
+      const grupo=(nombre,items)=>items.length?`<optgroup label="${nombre}">`+
+        items.map(x=>`<option value="${escaparV343(x.cuadrilla)}">${escaparV343(x.cuadrilla)}${x.historica?" · Histórica":""}</option>`).join("")+"</optgroup>":"";
       select.innerHTML=`<option value="">Seleccione cuadrilla</option>`+
-        lista.map(x=>`<option value="${escaparV343(x.cuadrilla)}">${escaparV343(x.cuadrilla)}</option>`).join("");
+        grupo("Activas",lista.filter(x=>!x.historica))+
+        grupo("Históricas con entrega pendiente",lista.filter(x=>x.historica));
     }
+    document.getElementById("ra663Detalle").textContent="";
+    document.getElementById("ra343Mensaje").innerHTML="";
     limpiarEstadosV343();
   }
 
@@ -291,11 +332,17 @@
       return alert("No tiene permiso para recibir varias actas.");
     }
     let cuadrillas=[];
+    const sesion=sesionV663(), apertura=++aperturaV663;
+    const pantalla=document.getElementById("actasLista");
     try{
-      cuadrillas=(await window.apiActas({accion:"listarCuadrillasActasFaltantes",usuario:u.usuario})).cuadrillas||[];
+      const data=await window.apiActas({accion:"listarCuadrillasActasFaltantes",usuario:u.usuario,recepcionV663:"1",__forzar:true});
+      if(apertura!==aperturaV663 || sesion!==sesionV663() || pantalla!==document.getElementById("actasLista")) return;
+      if(!Array.isArray(data.cuadrillas) || data.__cacheVencida) throw Error("Vuelva a consultar las cuadrillas para recepción.");
+      cuadrillas=data.cuadrillas.filter(x=>x.cuadrilla && x.sede && (!window.esAlmacenActas(u.perfil)||x.sede===u.sede));
     }catch(error){
       return alert("❌ "+error.message);
     }
+    sesionRecepcionV663=sesion;
     const sedes=[...new Set(cuadrillas.map(x=>x.sede).filter(Boolean))].sort();
     window._cuadrillasRecepcionActas=cuadrillas;
     window._validacionRecepcionActas=null;
@@ -310,15 +357,16 @@
         </div>
         <div class="ra343-card">
           <div class="ra343-selects">
-            <div class="ra343-field"><label>Sede</label>
+            <div class="ra343-field"><label for="cargoActasSede">Sede</label>
               <select id="cargoActasSede" onchange="actualizarCuadrillasRecepcionActas()">
                 ${sedes.map(s=>`<option value="${escaparV343(s)}">${escaparV343(s)}</option>`).join("")}
               </select>
             </div>
-            <div class="ra343-field"><label>Cuadrilla</label>
+            <div class="ra343-field"><label for="cargoActasCuadrilla">Cuadrilla</label>
               <select id="cargoActasCuadrilla" onchange="ra343ValidarAhora()"></select>
             </div>
           </div>
+          <div id="ra663Detalle" role="status"></div>
           <div class="ra343-headrow"><span>#</span><span>Número de acta</span><span>Consulta de escaneo</span><span>Acción</span><span></span></div>
           <div id="ra343Lista" class="ra343-list"></div>
           <div class="ra343-toolbar">
@@ -368,17 +416,24 @@
   }
 
   async function confirmarV343(btn){
+    if(btn?.dataset.enviando || btn?.disabled) return;
     const u=window.usuarioActualActas();
-    const cuadrilla=document.getElementById("cargoActasCuadrilla")?.value||"";
+    const seleccion=seleccionV663();
+    const cuadrilla=seleccion?.cuadrilla;
     const seleccionadas=numerosFilasV343().filter(x=>x.fila.dataset.estado==="VALIDA"&&x.check?.checked);
     const numeros=seleccionadas.map(x=>x.valor);
     if(!cuadrilla) return alert("Seleccione una cuadrilla.");
     if(!numeros.length) return alert("No existen actas escaneadas seleccionadas para recibir.");
-    if(!confirm(`¿Confirmar la recepción física de ${numeros.length} acta(s) y generar el cargo?`)) return;
+    if(seleccionadas.some(x=>x.valor!==x.fila.dataset.ingresado)) return alert("Vuelva a consultar los números de acta.");
+    const nombre=seleccion.historica?`\nHistórica · ${seleccion.sede}\n${cuadrilla}`:"";
+    if(!confirm(`¿Confirmar la recepción física de ${numeros.length} acta(s) y generar el cargo?${nombre}`)) return;
 
     const mensaje=document.getElementById("ra343Mensaje");
+    const controles=Array.from(document.querySelectorAll(".ra343-card :enabled")).filter(x=>x!==btn);
+    controles.forEach(x=>x.disabled=true);
+    const vigente=()=>seleccion===seleccionV663() && mensaje===document.getElementById("ra343Mensaje");
     try{
-      if(btn){btn.disabled=true;btn.textContent="Confirmando y generando cargo...";}
+      if(btn){btn.dataset.enviando="1";btn.disabled=true;btn.textContent="Confirmando y generando cargo...";}
       if(mensaje) mensaje.innerHTML=`<div class="actas-msg info">⏳ Confirmando ${numeros.length} acta(s). No cierre esta pantalla.</div>`;
       const solicitudId=solicitudIdV399("CAREQ");
       btn && (btn.dataset.solicitudId=solicitudId);
@@ -386,17 +441,21 @@
         accion:"confirmarRecepcionMasivaActas",
         usuario:u.usuario,
         cuadrilla,
+        ...(seleccion.historica?{recepcionV663:"HISTORICA",sede:seleccion.sede,idsRecepcionV663:seleccionadas.map(x=>x.fila.dataset.id)}:{}),
         numerosActa:numeros.join("\n"),
         solicitudId
       });
       window.limpiarCacheActas?.();
+      if(!vigente()) return;
       mostrarCargoV343(data,false);
     }catch(error){
+      if(!vigente()) return;
       if(mensaje) mensaje.innerHTML=`<div class="actas-msg info">Verificando si el cargo llegó a generarse...</div>`;
       try{
         const solicitudId=btn?.dataset?.solicitudId||"";
         if(solicitudId){
           for(let intento=0;intento<5;intento++){
+            if(!vigente()) return;
             const verificacion=await window.apiActas({
               accion:"verificarCargoActasV399",
               usuario:u.usuario,
@@ -404,6 +463,7 @@
               __forzar:true
             });
             if(verificacion?.confirmado && verificacion?.cargo){
+              if(!vigente()) return;
               mostrarCargoV343(verificacion.cargo,true);
               return;
             }
@@ -411,12 +471,12 @@
           }
         }
       }catch(_){}
-      try{
+      if(!seleccion.historica && vigente()) try{
         const historial=await window.apiActas({accion:"listarCargosActas",usuario:u.usuario,__forzar:true});
         const encontrado=(historial.cargos||[]).find(c=>
           normalizarV343(c.cuadrilla)===normalizarV343(cuadrilla)&&coincidenNumerosCargoV343(c,numeros)
         );
-        if(encontrado){
+        if(encontrado && vigente()){
           mostrarCargoV343({
             idCargo:encontrado.idCargo,
             totalActas:encontrado.totalActas,
@@ -427,8 +487,9 @@
       }catch(_){}
       if(mensaje) mensaje.innerHTML=`<div class="ra343-error">❌ ${escaparV343(error.message)}<br><small>La lista no se enviará nuevamente de forma automática para evitar duplicar el cargo.</small></div>`;
     }finally{
-      if(btn){btn.disabled=false;btn.textContent="Confirmar recepción";}
-      actualizarResumenV343();
+      controles.forEach(x=>x.disabled=false);
+      if(btn){delete btn.dataset.enviando;btn.textContent="Confirmar recepción";}
+      if(mensaje===document.getElementById("ra343Mensaje")) limpiarEstadosV343();
     }
   }
 
