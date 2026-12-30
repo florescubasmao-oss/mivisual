@@ -121,9 +121,9 @@
     },
     descansos: {
       archivos: [
-        `./js/programacion_descansos.js?v=V6552-P15-DETALLE-20261203`,
+        `./js/programacion_descansos.js?v=V6552-P15-DETALLE-20261203-V664`,
         `./js/descansos_alertas_consolidadas_v594.js?v=V594-20261003`,
-        `./js/descansos_pendiente_vigente_v595.js?v=V595-20261003`
+        `./js/descansos_pendiente_vigente_v595.js?v=V595-20261003-V664`
       ],
       entradas: ["mostrarProgramacionDescansos"]
     },
