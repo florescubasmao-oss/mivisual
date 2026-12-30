@@ -1,6 +1,5 @@
 /* ============================================================
-   MI VISUAL V593 - ACTAS TECNICO / INICIO RAPIDO SIN BLOQUEO
-   03/10/2026
+   MI VISUAL V661 - ACTAS TECNICO / INICIO RAPIDO SIN BLOQUEO
 
    Alcance:
    - SOLO perfil TECNICO.
@@ -17,7 +16,14 @@
 
   const CACHE_MS=2*60*1000;
   let instalado=false;
-  let ultimaCargaOk=0;
+  let ultimaCargaOk=0,ultimoContexto="",ultimoListado=null;
+
+  // Las lecturas de otro usuario y las anteriores a una escritura no se reutilizan.
+  function contexto(){
+    return JSON.stringify([localStorage.getItem("usuario"),localStorage.getItem("perfil"),
+      localStorage.getItem("sede"),localStorage.getItem("cuadrilla"),
+      typeof revisionLecturaActas==="number"?revisionLecturaActas:0]);
+  }
 
   function norm(v){
     return String(v==null?"":v).toUpperCase().normalize("NFD")
@@ -35,10 +41,8 @@
     if(!lista)return;
     lista.innerHTML=`
       <div class="actas-card" style="background:#eff6ff;border:1px solid #93c5fd;color:#1e3a8a;line-height:1.45">
-        <b>✅ Gestión de Actas lista para usar.</b><br>
-        <span style="font-size:12px">Para acelerar el ingreso, el historial no se carga automáticamente. Puedes subir tu acta PDF de inmediato.</span>
+        <span style="font-size:13px">Puedes subir tus PDF de inmediato. Para consultar actas anteriores, abre el historial.</span>
         <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
-          <button class="actas-btn ok" type="button" onclick="mostrarFormularioActa()">+ Subir Acta PDF</button>
           <button class="actas-btn sec" type="button" onclick="cargarActas({forzar:true})">Ver historial</button>
         </div>
       </div>`;
@@ -46,7 +50,7 @@
 
   function reutilizarHistorial(){
     const actas=Array.isArray(window._actasTodas)?window._actasTodas:null;
-    if(!actas||!actas.length||!ultimaCargaOk||Date.now()-ultimaCargaOk>CACHE_MS)return false;
+    if(!actas||!actas.length||actas!==ultimoListado||contexto()!==ultimoContexto||!ultimaCargaOk||Date.now()-ultimaCargaOk>CACHE_MS)return false;
     try{
       if(typeof window.construirFiltrosActas==="function")window.construirFiltrosActas(actas);
       if(typeof window.aplicarFiltrosActas==="function")window.aplicarFiltrosActas({});
@@ -60,6 +64,9 @@
     if(instalado||!esTecnico()||typeof window.cargarActas!=="function")return false;
     const base=window.cargarActas;
     if(base.__mv593)return true;
+    // La instalación puede adelantarse al primer acceso del técnico.
+    // V557 debe quedar disponible para «Ver historial» y «Actualizar vista».
+    if(window.MV557_ACTAS_TECNICO_APERTURA_OK && !base.__mv557)return false;
 
     const nuevo=async function(opciones){
       const opts=opciones||{};
@@ -67,20 +74,29 @@
 
       if(!opts.forzar){
         if(reutilizarHistorial())return;
+        window._actasTodas=null;
+        ultimoListado=null;
         pintarInicioRapido();
         return {ok:true,omitidoInicio:true,version:"V593-ACTAS-TECNICO-INICIO-RAPIDO"};
       }
 
-      const antes=Array.isArray(window._actasTodas)?window._actasTodas.length:-1;
+      const contextoInicial=contexto(),lista=document.getElementById("actasLista");
+      const antes=window._actasTodas;
+      ultimaCargaOk=0;
       const resultado=await base.apply(this,arguments);
-      const despues=Array.isArray(window._actasTodas)?window._actasTodas.length:-1;
-
-      // Si la consulta logró actualizar/renderizar datos, conserva una marca
-      // breve en memoria para evitar otra lectura al volver al módulo.
-      if(despues>=0 && (despues!==antes || despues>0))ultimaCargaOk=Date.now();
+      if(lista && document.getElementById("actasLista")===lista && contextoInicial===contexto() &&
+         Array.isArray(window._actasTodas) && window._actasTodas!==antes){
+        ultimoListado=window._actasTodas;
+        ultimoContexto=contextoInicial;
+        ultimaCargaOk=Date.now();
+      }
       return resultado;
     };
 
+    // El gancho de V557 se ejecuta también al entrar. Conservar su marca
+    // evita que instale un segundo lector por encima del inicio rápido.
+    nuevo.__mv557=!!base.__mv557;
+    nuevo.__mv563=!!base.__mv563;
     nuevo.__mv593=true;
     nuevo.__base=base;
     window.cargarActas=nuevo;

@@ -106,6 +106,7 @@
       '<div class="actas-actions">'+
       '<button type="submit" class="actas-btn ok" name="guardar" disabled>Guardar acta</button>'+
       '<button type="button" class="actas-btn blue" name="verificar" style="display:none">Comprobar guardado</button>'+
+      '<button type="button" class="actas-btn ok" name="otra" style="display:none">Subir otra acta</button>'+
       '<button type="button" class="actas-btn sec" name="volver">Volver a Gestión de Actas</button></div>'+
       '<div role="status" aria-live="polite" id="mv660Mensaje"></div></form></div>');
     const form=document.getElementById('mv660Form'), el=form.elements;
@@ -122,6 +123,8 @@
       const bloquear=ocupada||incierta||lista;
       el.orden.disabled=el.numero.disabled=el.pdf.disabled=el.buscar.disabled=bloquear;
       el.guardar.disabled=bloquear||!orden||!el.pdf.files.length;
+      el.otra.style.display=lista?'':'none';
+      el.otra.disabled=!lista||ocupada||incierta;
       el.volver.disabled=ocupada;
       el.verificar.disabled=ocupada;
       el.verificar.style.display=incierta?'':'none';
@@ -140,6 +143,11 @@
     el.pdf.onchange=()=>{
       if(orden&&!incierta&&!lista)aviso('Verifica la cuadrilla y el PDF del acta '+orden.numero+'.');
       pintar();
+    };
+    el.otra.onclick=()=>{
+      if(!lista||ocupada||incierta||!vigente())return;
+      abrir();
+      document.getElementById('mv660Orden')?.focus();
     };
     el.volver.onclick=()=>{
       if(!ocupada && vigente()){
