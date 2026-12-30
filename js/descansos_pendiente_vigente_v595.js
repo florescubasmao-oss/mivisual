@@ -80,6 +80,13 @@
     return data;
   }
 
+  // V664. Los cargadores asignan el resultado al let PD_DATA del módulo.
+  // Una copia anterior de window.PD_DATA puede ser de otro mes o usuario.
+  function sincronizarVista(){
+    const actual=typeof PD_DATA!=="undefined" ? PD_DATA : window.PD_DATA;
+    window.PD_DATA=depurarData(actual);
+  }
+
   function contarPendientesVigentes(){
     const d=window.PD_DATA;
     const lista=d&&Array.isArray(d.programacion)?d.programacion:[];
@@ -101,13 +108,7 @@
     const nuevo=async function(){
       const r=await base.apply(this,arguments);
       try{
-        if(window.PD_DATA){
-          depurarData(window.PD_DATA);
-          try{PD_DATA=window.PD_DATA;}catch(_){}
-        }else if(typeof PD_DATA!=="undefined"){
-          depurarData(PD_DATA);
-          try{window.PD_DATA=PD_DATA;}catch(_){}
-        }
+        sincronizarVista();
         window.MV595_DESCANSOS_DATA_VERIFICADA=true;
         refrescarContadorDesdeData();
       }catch(e){
@@ -128,8 +129,7 @@
     const base=window.pdRenderGestion;
     const nuevo=function(){
       try{
-        if(window.PD_DATA)depurarData(window.PD_DATA);
-        else if(typeof PD_DATA!=="undefined")depurarData(PD_DATA);
+        sincronizarVista();
       }catch(_){}
       const r=base.apply(this,arguments);
       refrescarContadorDesdeData();
