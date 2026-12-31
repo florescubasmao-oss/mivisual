@@ -43,9 +43,25 @@
     return claves.size;
   }
 
-  async function actualizarNotificaciones(){
+  function mismaSesion(a,b){
+    return !!(a && b && a.usuario && a.perfil) &&
+      ["usuario","perfil","sede","cuadrilla"].every(k=>a[k]===b[k]);
+  }
+
+  function correspondeALaVista(data,u,periodo,periodos){
+    if(!data || data.ok!==true || data.modulo!=="PROGRAMACION_DESCANSOS" ||
+       data.accion!=="LISTAR" || norm(data.perfil)!==norm(u.perfil) ||
+       data.__mv534Cache || data.__mv534Error || !periodo || data.periodo!==periodo ||
+       !Array.isArray(data.programacion) || !Array.isArray(data.historial) ||
+       !Array.isArray(data.periodosConsulta) || !Array.isArray(periodos) || !periodos.length)return false;
+    const recibidos=data.periodosConsulta.slice().sort();
+    return recibidos.length===periodos.length && periodos.slice().sort().every((p,i)=>p===recibidos[i]);
+  }
+
+  async function actualizarNotificaciones(contexto){
     if(typeof window.pdUser!=="function" || typeof window.pdApi!=="function")return 0;
     const u=window.pdUser();
+    if(contexto && contexto.usuarioVista && !mismaSesion(u,contexto.usuarioVista))return 0;
     if(typeof window.pdEsRevisorDescansos==="function" && !window.pdEsRevisorDescansos(u.perfil)){
       if(typeof window.pdQuitarNotificacionDescansosMenu==="function")window.pdQuitarNotificacionDescansosMenu();
       return 0;
@@ -57,12 +73,18 @@
       // el historial reciente, con el cual descartamos pendientes antiguos.
       const periodo=typeof window.pdPeriodoActual==="function"?window.pdPeriodoActual():"";
       const periodos=(typeof window.pdPeriodosVista==="function"&&periodo)?window.pdPeriodosVista(periodo):undefined;
-      const data=await window.pdApi({
+      // V666. La respuesta pertenece a esta apertura o recarga. Desde el menú
+      // independiente o si cambia el rango se mantiene la consulta habitual.
+      const lectura=contexto && contexto.carga && mismaSesion(u,contexto.usuarioVista)
+        ? await contexto.carga.respuesta : null;
+      if(!mismaSesion(u,window.pdUser()))return 0;
+      const data=correspondeALaVista(lectura,u,periodo,periodos) ? lectura : await window.pdApi({
         accion:"listarProgramacionDescansos",
         usuario:u.usuario,
         periodo:periodo,
         periodos:periodos
       });
+      if(!mismaSesion(u,window.pdUser()))return 0;
 
       const historial=Array.isArray(data&&data.historial)?data.historial:[];
       const ultimo=new Map();

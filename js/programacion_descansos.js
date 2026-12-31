@@ -194,7 +194,7 @@ async function pdAbrirModuloDescansos(vistaPersonal){
   setBotonNavegacion("modulo");
   const pantalla=document.getElementById("pantalla");
   pantalla.innerHTML=pdStyle()+`<div class="pd-wrap"><div class="pd-head"><h2>📅 Programación de Descansos</h2><p>Planificación por cuadrilla. No corresponde a control de asistencia.</p></div><div id="pdContenido"><div class="pd-card">Cargando...</div></div></div>`;
-  try{await pdCargar();pdRender();await pdActualizarNotificacionesDescansosMenu();}catch(e){const c=document.getElementById("pdContenido")||document.getElementById("pantalla");if(c)c.innerHTML=`<div class="pd-wrap"><div class="pd-alert">${pdEsc(e.message)}</div></div>`;else alert(e.message);}
+  try{const carga=await pdCargar();pdRender();await pdActualizarNotificacionesDescansosMenu({carga,usuarioVista:u});}catch(e){const c=document.getElementById("pdContenido")||document.getElementById("pantalla");if(c)c.innerHTML=`<div class="pd-wrap"><div class="pd-alert">${pdEsc(e.message)}</div></div>`;else alert(e.message);}
 }
 
 // Acceso desde la tarjeta del menú: el Supervisor administra sus cuadrillas.
@@ -237,6 +237,7 @@ async function pdCargar(periodo, forzar){
   try{
     sessionStorage.setItem(claveCache,JSON.stringify({guardadoEn:Date.now(),data:PD_DATA}));
   }catch(e){}
+  return {respuesta};
 }
 
 function pdLimpiarCachePeriodo(periodo){
@@ -610,6 +611,12 @@ async function pdCargarCobertura(){
   }
 }
 
+// Sólo se comparte con el contador la lectura que sigue a una escritura confirmada.
+async function pdRecargarGestionYContador(per,usuarioVista){
+  const carga=await pdCargar(per,true);
+  pdRenderGestion();
+  await pdActualizarNotificacionesDescansosMenu({carga,usuarioVista});
+}
 async function pdGuardarCambios(){
   try{
     const u=pdUser();
@@ -627,12 +634,10 @@ async function pdGuardarCambios(){
     pdLimpiarCachePeriodo();
     const per=document.getElementById('pdPeriodo').value;
     pdCapturarFiltros();
-    await pdCargar(per,true);
-    pdRenderGestion();
-    await pdActualizarNotificacionesDescansosMenu();
+    await pdRecargarGestionYContador(per,u);
   }catch(e){alert(e.message);}
 }
-async function pdAprobarProgramacion(){try{const u=pdUser();if(!confirm('¿Validar y aprobar las programaciones/cambios pendientes? Las alertas de capacidad quedarán aceptadas por Jefatura.'))return;const r=await pdApi({accion:'aprobarProgramacionDescansos',usuario:u.usuario,ids:[]});alert(`${r.actualizados} registros aprobados.`);const per=document.getElementById('pdPeriodo').value;pdCapturarFiltros();await pdCargar(per,true);pdRenderGestion();await pdActualizarNotificacionesDescansosMenu();}catch(e){alert(e.message);}}
+async function pdAprobarProgramacion(){try{const u=pdUser();if(!confirm('¿Validar y aprobar las programaciones/cambios pendientes? Las alertas de capacidad quedarán aceptadas por Jefatura.'))return;const r=await pdApi({accion:'aprobarProgramacionDescansos',usuario:u.usuario,ids:[]});alert(`${r.actualizados} registros aprobados.`);const per=document.getElementById('pdPeriodo').value;pdCapturarFiltros();await pdRecargarGestionYContador(per,u);}catch(e){alert(e.message);}}
 function pdSolicitudCard(x){
   const u=pdUser(),solicitud=!!x.solicitudCambio,esJefatura=u.perfil!=='SUPERVISOR',checked=PD_PENDIENTES_SELECCIONADOS.has(x.id);
   return `<div class="pd-item"><div style="display:flex;gap:8px;align-items:flex-start">${esJefatura&&pdEsCambioProgramacion(x)?`<input type="checkbox" class="pd-check-pendiente" ${checked?'checked':''} onchange="pdSeleccionarPendiente('${pdEsc(x.id)}',this.checked)" aria-label="Seleccionar pendiente">`:''}<div style="flex:1"><strong>${pdEsc(pd655Nombre(x.cuadrilla,x.fecha,x.sede))} · ${pdEsc(x.sede)} · ${pdEsc(x.plataforma)}</strong><div>${solicitud?`Cambio: ${x.fecha} → ${pdEsc(x.solicitudCambio)}`:`Programación: ${x.fecha} · ${pdEsc(x.estadoNuevo||x.estadoDia)}`}</div><span class="pd-status pendiente">${pdEsc(x.estadoValidacion||x.estadoProgramacion)}</span>${x.motivoSolicitud?`<div class="pd-note">${pdEsc(x.motivoSolicitud)}</div>`:''}<div class="pd-actions"><button class="pd-btn pd-blue" onclick="pdMostrarDetallePendiente('${pdEsc(x.id)}')">Ver detalle</button>${solicitud?`<button class="pd-btn pd-green" onclick="pdValidarSolicitud('${pdEsc(x.id)}','APROBADO')">Aprobar</button><button class="pd-btn pd-red" onclick="pdValidarSolicitud('${pdEsc(x.id)}','RECHAZADO')">Rechazar</button>`:(esJefatura?`<button class="pd-btn pd-green" onclick="pdResolverProgramacion('${pdEsc(x.id)}','APROBADO')">Aprobar</button><button class="pd-btn pd-orange" onclick="pdResolverProgramacion('${pdEsc(x.id)}','OBSERVADO')">Observar</button><button class="pd-btn pd-red" onclick="pdResolverProgramacion('${pdEsc(x.id)}','RECHAZADO')">Rechazar</button>`:'')}</div></div></div></div>`;
@@ -650,15 +655,15 @@ async function pdResolverSeleccionados(resultado){
     alert(`${r.actualizados||0} registro(s) procesado(s).`);
     PD_PENDIENTES_SELECCIONADOS.clear();
     const per=document.getElementById('pdPeriodo')?.value||PD_DATA.periodo;
-    await pdCargar(per,true);pdRenderGestion();await pdActualizarNotificacionesDescansosMenu();
+    await pdRecargarGestionYContador(per,u);
   }catch(e){alert(e.message);}
 }
 function pdMostrarDetallePendiente(id){const x=PD_DATA.programacion.find(i=>i.id===id);const cont=document.getElementById('pdDetallePendiente');if(!x||!cont)return;const u=pdUser(),esSolicitud=pdNorm(x.tipoRegistro)==='SOLICITUD_TECNICO',anterior=pdNorm(x.estadoAnterior||x.estadoDia||'EN CAMPO'),propuesto=pdNorm(x.estadoNuevo||x.solicitudCambio||pdEstadoPropuesto(x));const cambioHtml=esSolicitud?`<div>Descanso actual: <b>${pdEsc(x.fecha)}</b></div><div>Nueva fecha solicitada: <b>${pdEsc(x.solicitudCambio)}</b></div>`:`<div>Estado vigente: <b>${pdEsc(anterior)}</b></div><div>Estado solicitado: <b>${pdEsc(propuesto)}</b></div>`;cont.style.display='block';cont.innerHTML=`<b>Detalle del cambio pendiente</b><div class="pd-item" style="margin-top:8px"><strong>${pdEsc(pd655Nombre(x.cuadrilla,x.fecha,x.sede))} · ${pdEsc(x.sede||'')}</strong>${cambioHtml}<div>Motivo: ${pdEsc(x.comentarioSupervisor||x.motivoSolicitud||'Sin comentario')}</div><div>Solicitado por: ${pdEsc(x.solicitadoPor||x.validadoSupervisorPor||'')}</div><div>Estado: <span class="pd-status pendiente">${pdEsc(x.estadoValidacion||x.estadoProgramacion)}</span></div>${u.perfil!=='SUPERVISOR'&&!pdSoloLectura()?`<div class="pd-actions"><button class="pd-btn pd-green" onclick="pdResolverProgramacion('${pdEsc(x.id)}','APROBADO')">Aprobar</button>${esSolicitud?'':`<button class="pd-btn pd-orange" onclick="pdResolverProgramacion('${pdEsc(x.id)}','OBSERVADO')">Observar</button>`}<button class="pd-btn pd-red" onclick="pdResolverProgramacion('${pdEsc(x.id)}','RECHAZADO')">Rechazar</button></div>`:''}</div>`;cont.scrollIntoView({behavior:'smooth',block:'center'});}
 function pdHistorialCard(x){const fh=typeof formatearFechaHoraPeruApp==='function'?formatearFechaHoraPeruApp(x.fechaRegistro||'',x.horaRegistro||'',false):`${x.fechaRegistro||''} ${x.horaRegistro||''}`;return `<div class="pd-item"><strong>${pdEsc(pd655Nombre(x.cuadrilla||'',x.fechaAfectada||x.fecha,x.sede))} · ${pdEsc(x.fechaAfectada||x.fecha||'')}</strong><div>${pdEsc(x.accion||'CAMBIO')} · ${pdEsc(x.estadoAnterior||'')} → ${pdEsc(x.estadoNuevo||'')}</div><div class="pd-note">${pdEsc(x.motivo||'Sin comentario')}</div><div class="pd-note">${pdEsc(x.usuario||'')} · ${pdEsc(fh)}</div></div>`;}
 
-async function pdValidarSolicitud(id,resultado){try{const u=pdUser(),motivo=prompt('Motivo / comentario:')||'';const accion=u.perfil==='SUPERVISOR'?'validarCambioDescansoSupervisor':'validarCambioDescansoJefatura';await pdApi({accion,usuario:u.usuario,id,resultado,motivo});alert('Solicitud actualizada.');const per=document.getElementById('pdPeriodo').value;pdCapturarFiltros();await pdCargar(per,true);pdRenderGestion();await pdActualizarNotificacionesDescansosMenu();}catch(e){alert(e.message);}}
+async function pdValidarSolicitud(id,resultado){try{const u=pdUser(),motivo=prompt('Motivo / comentario:')||'';const accion=u.perfil==='SUPERVISOR'?'validarCambioDescansoSupervisor':'validarCambioDescansoJefatura';await pdApi({accion,usuario:u.usuario,id,resultado,motivo});alert('Solicitud actualizada.');const per=document.getElementById('pdPeriodo').value;pdCapturarFiltros();await pdRecargarGestionYContador(per,u);}catch(e){alert(e.message);}}
 
-async function pdResolverProgramacion(id,resultado){try{const u=pdUser(),motivo=(prompt('Comentario de Jefatura (obligatorio):')||'').trim();if(!motivo)return alert('Debe ingresar un comentario.');const accion=resultado==='APROBADO'?'aprobarProgramacionDescansos':(resultado==='OBSERVADO'?'observarProgramacionDescansos':'rechazarProgramacionDescansos');const payload={accion,usuario:u.usuario,ids:[id],motivo};const r=await pdApi(payload);alert(`${r.actualizados||0} registro(s) ${resultado==='APROBADO'?'aprobado(s)':'rechazado(s)'}.`);const per=document.getElementById('pdPeriodo').value;pdCapturarFiltros();await pdCargar(per,true);pdRenderGestion();await pdActualizarNotificacionesDescansosMenu();}catch(e){alert(e.message);}}
+async function pdResolverProgramacion(id,resultado){try{const u=pdUser(),motivo=(prompt('Comentario de Jefatura (obligatorio):')||'').trim();if(!motivo)return alert('Debe ingresar un comentario.');const accion=resultado==='APROBADO'?'aprobarProgramacionDescansos':(resultado==='OBSERVADO'?'observarProgramacionDescansos':'rechazarProgramacionDescansos');const payload={accion,usuario:u.usuario,ids:[id],motivo};const r=await pdApi(payload);alert(`${r.actualizados||0} registro(s) ${resultado==='APROBADO'?'aprobado(s)':'rechazado(s)'}.`);const per=document.getElementById('pdPeriodo').value;pdCapturarFiltros();await pdRecargarGestionYContador(per,u);}catch(e){alert(e.message);}}
 
 
 /* =========================
