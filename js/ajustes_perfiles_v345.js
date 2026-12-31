@@ -357,23 +357,25 @@
         const cache = mv534LeerCache(per, periodos, MV534_CACHE_FRESCO_MS);
         if(cache){
           mv534Aplicar(cache.data, per, true, "", cache.guardadoEn);
-          setTimeout(function(){
-            refrescar(per, periodos, key, true).catch(function(error){
+          // El calendario sigue disponible de inmediato. El contador puede esperar
+          // la misma actualización de red sin volver a pedirla ni usar la copia.
+          const actualizacion = new Promise(resolve => setTimeout(resolve, 0))
+            .then(() => refrescar(per, periodos, key, true))
+            .catch(function(error){
               console.warn("V557: Descansos sigue usando snapshot por falla transitoria", error);
               if(mv534PeriodoVisible(per)){
                 try{ PD_DATA.__mv534Cache = true; PD_DATA.__mv534Error = String(error && error.message || error || ""); }catch(_){}
                 mv534PintarEstado();
               }
             });
-          }, 0);
-          return;
+          return {respuesta:actualizacion};
         }
       }
 
       try{
         const data = await refrescar(per, periodos, key, false);
         mv534Aplicar(data, per, false, "", Date.now());
-        return;
+        return {respuesta:data};
       }catch(error){
         const respaldo = mv534LeerCache(per, periodos, MV534_CACHE_RESPALDO_MS);
         if(respaldo){
